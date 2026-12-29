@@ -14,8 +14,13 @@ Everything runs on a laptop with a 6 GB GPU (RTX 2060 in this workspace); a tiny
 
 ## 1. Quick start
 
+Public repository: **https://github.com/Jayavardhanattaluri/ncm-codegen**
+
 ```powershell
-# From the project root (C:\Users\asus\dev\ncm-codegen)
+# Clone the public repository (prepared data, checkpoints, and results are included)
+git clone https://github.com/Jayavardhanattaluri/ncm-codegen.git
+cd ncm-codegen
+
 python -m venv .venv
 
 # On the RTX 2060 laptop (CUDA 13.0):
