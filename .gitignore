@@ -1,21 +1,16 @@
+# Local Python environment and caches (never commit these)
 .venv/
-data_smoke/
-artifacts_smoke/
-results_smoke/
 __pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
-data/raw/*
-data/processed/*
-artifacts/*
-outputs/*
-!data/raw/.gitkeep
-!data/processed/.gitkeep
-!artifacts/.gitkeep
-# Upstream reference clone is kept locally for reading only; it is not vendored.
-third_party/
-# Generated model completions are large; summary tables and figures are tracked.
-results/generations/
-results/generations_retry/
 *.log
+
+# Tiny smoke-run outputs from local testing
+data_smoke/
+artifacts_smoke/
+results_smoke/
+
+# The prepared dataset, trained checkpoints, tokenizer, logs, and full laptop
+# results/generations are committed on purpose so the reported study can be
+# reproduced or inspected without re-downloading or re-training.

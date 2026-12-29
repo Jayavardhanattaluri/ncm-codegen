@@ -1,0 +1,12 @@
+{
+  "type": "byte_level_bpe",
+  "vocab_size": 4096,
+  "eos_id": 0,
+  "pad_id": 1,
+  "mask_id": 2,
+  "special_tokens": [
+    "<|endoftext|>",
+    "<|pad|>",
+    "<|mask|>"
+  ]
+}

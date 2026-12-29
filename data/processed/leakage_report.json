@@ -1,0 +1,172 @@
+{
+  "ngram_size": 8,
+  "benchmark_sources": [
+    "mbpp",
+    "humaneval"
+  ],
+  "stats": {
+    "files": 5000,
+    "extracted": 8758,
+    "duplicate": 207,
+    "leaked": 453,
+    "kept": 8098,
+    "parse_fail": 784
+  },
+  "leak_reason_counts": {
+    "token_8gram": 446,
+    "long_line": 15
+  },
+  "examples_removed": [
+    {
+      "path": "Lib/site-packages/scipy/linalg/decomp_schur.py",
+      "function": "rsf2csf",
+      "reasons": "token_8gram",
+      "code_preview": "def rsf2csf(T, Z):\n    \"\"\"Convert real Schur form to complex Schur form.\n\n    Convert a quasi-diagonal real-valued Schur form to the upper triangular\n    complex-valued Schur form.\n\n    Parameters\n    ----------\n    T : array, shape (M, M)\n"
+    },
+    {
+      "path": "scripts/plotImageD11map.py",
+      "function": "getmedian",
+      "reasons": "token_8gram",
+      "code_preview": "def getmedian(s):\n    items=s.split()\n    j = -1\n    for i in range(len(items)):\n        if items[i] == \"median\":\n            j = i\n    if j == -1:\n        return 0\n    return abs(float(items[j+2]))\n"
+    },
+    {
+      "path": "lib/python2.7/site-packages/sklearn/metrics/tests/test_score_objects.py",
+      "function": "test_check_scoring_gridsearchcv",
+      "reasons": "token_8gram",
+      "code_preview": "def test_check_scoring_gridsearchcv():\n    # test that check_scoring works on GridSearchCV and pipeline.\n    # slightly redundant non-regression test.\n\n    grid = GridSearchCV(LinearSVC(), param_grid={'C': [.1, 1]})\n    scorer = check_scori"
+    },
+    {
+      "path": "tensorflow/contrib/learn/python/learn/ops/seq2seq_ops.py",
+      "function": "seq2seq_inputs",
+      "reasons": "token_8gram",
+      "code_preview": "def seq2seq_inputs(x, y, input_length, output_length, sentinel=None, name=None):\n  \"\"\"Processes inputs for Sequence to Sequence models.\n\n  Args:\n    x: Input Tensor [batch_size, input_length, embed_dim].\n    y: Output Tensor [batch_size, ou"
+    },
+    {
+      "path": "networkx/generators/tests/test_expanders.py",
+      "function": "test_margulis_gabber_galil_graph",
+      "reasons": "token_8gram",
+      "code_preview": "def test_margulis_gabber_galil_graph():\n    try:\n        # Scipy is required for conversion to an adjacency matrix.\n        # We also use scipy for computing the eigenvalues,\n        # but this second use could be done using only numpy.\n   "
+    },
+    {
+      "path": "lib/python2.7/site-packages/wheel/metadata.py",
+      "function": "pkginfo_to_metadata",
+      "reasons": "token_8gram",
+      "code_preview": "def pkginfo_to_metadata(egg_info_path, pkginfo_path):\n    \"\"\"\n    Convert .egg-info directory with PKG-INFO to the Metadata 1.3 aka\n    old-draft Metadata 2.0 format.\n    \"\"\"\n    pkg_info = read_pkg_info(pkginfo_path)\n    pkg_info.replace_h"
+    },
+    {
+      "path": "test/core/010-runtime-clustering/cluster.py",
+      "function": "write_tc",
+      "reasons": "token_8gram",
+      "code_preview": "def write_tc(config: configparser.ConfigParser, pegasus_keg_path: str):\n    tc = TransformationCatalog()\n\n    for i in range(1, 3):\n        sleep = Transformation(\n            namespace=\"cluster\",\n            name=\"level{}\".format(i),\n     "
+    },
+    {
+      "path": "classification/utils.py",
+      "function": "padding",
+      "reasons": "token_8gram",
+      "code_preview": "def padding(batch_input_list):\n    '''\n    ----------\n    parameter: \n    ----------\n    batch_input_list: type = list(list) \n\n    ----------\n    return: \n    ----------\n    numpy.ndarray: shape == (n_batch, max_time_step) \n    '''\n    n_ba"
+    },
+    {
+      "path": "classification/utils.py",
+      "function": "mask_generator",
+      "reasons": "token_8gram",
+      "code_preview": "def mask_generator(indices_matrix):\n    '''\n    ----------\n    parameter: \n    ----------\n    indices_matrix: type = list[list] \n\n    ----------\n    return: \n    ----------\n    mask : type = np.ndarray\n    a mask matrix of a batch of varied"
+    },
+    {
+      "path": "test.py",
+      "function": "test_mysql_list_with_or_equals",
+      "reasons": "token_8gram",
+      "code_preview": "def test_mysql_list_with_or_equals():\n    assert sql_query_dict._mysql_clause('x|=', [1, 2, 3], '%s') == \\\n        \" (x IN (1,2,3)) \"\n"
+    },
+    {
+      "path": "test.py",
+      "function": "test_mysql_list_with_generator",
+      "reasons": "token_8gram",
+      "code_preview": "def test_mysql_list_with_generator():\n    assert sql_query_dict._mysql_clause(\n        'x', (x for x in [1, 2, 3]), '%s'\n    ) == \" (x IN (1,2,3)) \"\n"
+    },
+    {
+      "path": "test.py",
+      "function": "test_mysql_with_gt_lt",
+      "reasons": "token_8gram",
+      "code_preview": "def test_mysql_with_gt_lt():\n    SQL, vals = sql_query_dict.select(\n        't', 'z', {'x><': (10, 30), 'y': 1}\n    )\n    # easiest way to handle both orderings of the clauses\n    assert SQL in (\n        \"SELECT z FROM t WHERE  (y = %s)  AN"
+    },
+    {
+      "path": "test.py",
+      "function": "test_mysql_not_in",
+      "reasons": "token_8gram",
+      "code_preview": "def test_mysql_not_in():\n    assert sql_query_dict._mysql_clause('x!=', [1, 2, 3], '%s') == \\\n        \" (x NOT IN (1,2,3)) \"\n"
+    },
+    {
+      "path": "test.py",
+      "function": "test_mysql_list_compare_with_none",
+      "reasons": "token_8gram",
+      "code_preview": "def test_mysql_list_compare_with_none():\n    assert sql_query_dict._mysql_clause(\n        'x!=', [None, 1, 2, 3], '%s'\n    ) == \" ((x IS NOT NULL) AND  (x NOT IN (1,2,3)) ) \"\n    assert sql_query_dict._mysql_clause(\n        'x',   [None, 1,"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dup_LC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dup_LC():\n    assert dup_LC([], ZZ) == 0\n    assert dup_LC([2, 3, 4, 5], ZZ) == 2\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dup_TC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dup_TC():\n    assert dup_TC([], ZZ) == 0\n    assert dup_TC([2, 3, 4, 5], ZZ) == 5\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_LC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_LC():\n    assert dmp_LC([[]], ZZ) == []\n    assert dmp_LC([[2, 3, 4], [5]], ZZ) == [2, 3, 4]\n    assert dmp_LC([[[]]], ZZ) == [[]]\n    assert dmp_LC([[[2], [3, 4]], [[5]]], ZZ) == [[2], [3, 4]]\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_TC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_TC():\n    assert dmp_TC([[]], ZZ) == []\n    assert dmp_TC([[2, 3, 4], [5]], ZZ) == [5]\n    assert dmp_TC([[[]]], ZZ) == [[]]\n    assert dmp_TC([[[2], [3, 4]], [[5]]], ZZ) == [[5]]\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_ground_LC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_ground_LC():\n    assert dmp_ground_LC([[]], 1, ZZ) == 0\n    assert dmp_ground_LC([[2, 3, 4], [5]], 1, ZZ) == 2\n    assert dmp_ground_LC([[[]]], 2, ZZ) == 0\n    assert dmp_ground_LC([[[2], [3, 4]], [[5]]], 2, ZZ) == 2\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_ground_TC",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_ground_TC():\n    assert dmp_ground_TC([[]], 1, ZZ) == 0\n    assert dmp_ground_TC([[2, 3, 4], [5]], 1, ZZ) == 5\n    assert dmp_ground_TC([[[]]], 2, ZZ) == 0\n    assert dmp_ground_TC([[[2], [3, 4]], [[5]]], 2, ZZ) == 5\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_true_LT",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_true_LT():\n    assert dmp_true_LT([[]], 1, ZZ) == ((0, 0), 0)\n    assert dmp_true_LT([[7]], 1, ZZ) == ((0, 0), 7)\n\n    assert dmp_true_LT([[1, 0]], 1, ZZ) == ((0, 1), 1)\n    assert dmp_true_LT([[1], []], 1, ZZ) == ((1, 0), 1)\n "
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dup_degree",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dup_degree():\n    assert dup_degree([]) == -1\n    assert dup_degree([1]) == 0\n    assert dup_degree([1, 0]) == 1\n    assert dup_degree([1, 0, 0, 0, 1]) == 4\n"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_degree_in",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_degree_in():\n    assert dmp_degree_in([[[]]], 0, 2) == -1\n    assert dmp_degree_in([[[]]], 1, 2) == -1\n    assert dmp_degree_in([[[]]], 2, 2) == -1\n\n    assert dmp_degree_in([[[1]]], 0, 2) == 0\n    assert dmp_degree_in([[[1]]],"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dmp_degree_list",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dmp_degree_list():\n    assert dmp_degree_list([[[[ ]]]], 3) == (-1, -1, -1, -1)\n    assert dmp_degree_list([[[[1]]]], 3) == ( 0, 0, 0, 0)\n\n    assert dmp_degree_list(f_0, 2) == (2, 2, 2)\n    assert dmp_degree_list(f_1, 2) == (3, 3,"
+    },
+    {
+      "path": "sympy/polys/tests/test_densebasic.py",
+      "function": "test_dup_strip",
+      "reasons": "token_8gram",
+      "code_preview": "def test_dup_strip():\n    assert dup_strip([]) == []\n    assert dup_strip([0]) == []\n    assert dup_strip([0, 0, 0]) == []\n\n    assert dup_strip([1]) == [1]\n    assert dup_strip([0, 1]) == [1]\n    assert dup_strip([0, 0, 0, 1]) == [1]\n\n    "
+    }
+  ],
+  "note": "A training function is removed if its token set shares any 8-gram, any normalized line of length >= 24, or its normalized code matches a benchmark solution/test/prompt fingerprint."
+}

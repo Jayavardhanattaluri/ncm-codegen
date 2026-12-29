@@ -1,0 +1,14 @@
+{
+  "train": {
+    "rows": 4000,
+    "kept": 2551,
+    "dropped_too_long": 1449,
+    "prompt_truncated": 399
+  },
+  "val": {
+    "rows": 200,
+    "kept": 130,
+    "dropped_too_long": 70,
+    "prompt_truncated": 22
+  }
+}

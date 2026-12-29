@@ -1,0 +1,12 @@
+{
+  "vocab_size": 4096,
+  "trained_on_functions": 2233,
+  "trained_on_chars": 1999495,
+  "train_seconds": 0.6836194000206888,
+  "val_examples": 200,
+  "val_code_exact_roundtrip": 1.0,
+  "val_prompt_exact_roundtrip": 1.0,
+  "val_chars_per_token": 3.1133776202436563,
+  "lossless_by_construction": true,
+  "note": "Byte-level BPE is lossless for valid UTF-8; near-exact/exact reconstruction is checked on held-out functions after encode->decode."
+}

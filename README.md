@@ -33,6 +33,15 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pytest
 ```
 
+> **Prepared assets are included in this repository.** The 5,000-row CodeParrot-clean sample (`data/raw/`), processed train/val and MBPP/HumanEval files (`data/processed/`), tokenizer, all five checkpoints (`artifacts/checkpoints/`), training logs, and the full laptop generations/metrics/figures are committed so others can inspect or reproduce the study without downloading or retraining. After installing the environment, a fast path from a fresh clone is:
+>
+> ```powershell
+> .venv\Scripts\python.exe -m ncm_codegen.cli evaluate --config configs/laptop.yaml --device cuda --models ncm,ar,diffusion,diffusion_teacher --benchmarks mbpp,humaneval
+> .venv\Scripts\python.exe -m ncm_codegen.cli report --config configs/laptop.yaml
+> ```
+>
+> `third_party/ncm/` is a vendored snapshot of [HazyResearch/ncm](https://github.com/HazyResearch/ncm) at commit `d1acbf2` (MIT), kept for attribution/reference; the project does not import it.
+
 > **Dependency note:** `tokenizers` is pinned to `>=0.20,<1.0`. The 1.x release removed the `trainers` / `ByteLevel` training APIs this project uses. `requests` is required for the datasets-server downloader.
 
 Individual stages are also available as subcommands (all accept `--config` and `--device`):
@@ -166,7 +175,7 @@ Coverage includes:
 - "DUO-style" is a compact MDLM-teacher + progressive-distillation-student approximation, not the full DUO codebase.
 - The retry extension uses benchmark unit tests as an oracle verifier, which is stronger feedback than a typical user can provide; it is reported separately from pass@1.
 - Generated code is executed in isolated subprocesses with a timeout, but not in an OS-level security sandbox. Only run trusted benchmarks/code.
-- Data and artifact folders are git-ignored; rerunning `run-all` reproduces them deterministically given the same seeds and remote dataset rows.
+- The prepared dataset, checkpoints, and laptop outputs are tracked in Git for convenience/reproducibility; only the local `.venv`, caches, and tiny smoke-run outputs are ignored. Rerunning `run-all` reproduces the prepared assets deterministically given the same seeds and remote dataset rows.
 
 ## 6. Latest laptop results
 
