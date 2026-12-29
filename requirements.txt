@@ -1,0 +1,12 @@
+# Core (CPU or CUDA wheel; on the RTX 2060 laptop use the cu130 wheel, see README)
+torch>=2.5
+numpy>=1.26
+scipy>=1.11
+pyyaml>=6.0
+tokenizers>=0.20,<1.0  # 1.x removed ByteLevel training APIs used here
+huggingface_hub>=0.25
+requests>=2.31
+matplotlib>=3.8
+pandas>=2.1
+pytest>=8.0
+tqdm>=4.66

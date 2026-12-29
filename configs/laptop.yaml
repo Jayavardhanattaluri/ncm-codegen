@@ -1,0 +1,101 @@
+# Laptop configuration (RTX 2060 6 GB, ~2.6M-parameter generators, FP32).
+# Follows the abstract: 8-level multiscale residual VQ-VAE, matched NCM / AR /
+# DUO-style diffusion generators with the same data, size, and 1100 optimizer
+# steps each, CodeParrot-clean training, MBPP + HumanEval evaluation.
+seed: 42
+
+paths:
+  data_dir: data
+  raw_dir: data/raw
+  processed_dir: data/processed
+  artifacts_dir: artifacts
+  results_dir: results
+
+data:
+  max_files: 5000
+  max_candidates: 20000
+  max_train: 4000
+  max_val: 200
+  prompt_len: 128
+  target_len: 192
+  leakage_ngram: 8
+
+tokenizer:
+  vocab_size: 4096
+  min_frequency: 2
+  max_chars: 2000000
+
+vqvae:
+  context_length: 192
+  embed_dim: 128
+  codebook_size: 512
+  levels: [6, 12, 24, 48, 72, 96, 144, 192]
+  n_head: 4
+  dec_layers: 1
+  dropout: 0.1
+  commitment_cost: 0.25
+  ema_decay: 0.95
+  nested_dropout: 0.5
+  min_keep_levels: 2
+  quant_resi: true
+  quant_resi_ratio: 0.5
+  dead_code_threshold: 0.5
+
+train:
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.01
+  grad_clip: 1.0
+  warmup_frac: 0.05
+  min_lr_ratio: 0.1
+  eval_every: 100
+  eval_batches: 8
+  log_every: 25
+  encode_batch_size: 128
+  codec_steps: 900
+  ncm_steps: 1100
+  ar_steps: 1100
+  diffusion_steps: 1100
+
+ncm:
+  n_embd: 192
+  n_layer: 4
+  n_head: 3
+  dropout: 0.1
+  corruption_mean: 0.3
+  eval_corruption_mean: 0.0
+  loss_alpha: 0.0
+
+ar:
+  n_embd: 192
+  n_layer: 4
+  n_head: 3
+  dropout: 0.1
+
+diffusion:
+  n_embd: 192
+  n_layer: 4
+  n_head: 3
+  dropout: 0.1
+  teacher_fraction: 0.6
+  distill_steps: [2, 4, 8]
+
+evaluation:
+  batch_size: 8
+  temperature: 0.0
+  top_k: 0
+  top_p: 1.0
+  diffusion_steps: 8
+  diffusion_steps_sweep: [1, 2, 4, 8, 16]
+  timeout_seconds: 5.0
+  workers: 4
+  single_latency_examples: 8
+  mbpp_limit: null
+  humaneval_limit: null
+  retry:
+    enabled: true
+    models: [ncm]
+    max_retries: 4
+    temperature: 0.8
+    top_k: 50
+    top_p: 1.0

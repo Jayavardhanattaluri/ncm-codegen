@@ -1,0 +1,440 @@
+"""Matched autoregressive (AR) and diffusion baselines for NCM code generation.
+
+* ARTransformer: a decoder-only causal LM with tied input/output embeddings.
+* MaskedDiffusionLM: a masked diffusion LM (MDLM-style) over the target code,
+  conditioned on a visible prompt prefix, with a DUO-style two-stage
+  teacher -> few-step student distillation helper.
+
+Both use the same BPE vocabulary, prompt/target layout, and approximately the
+same generator parameter count as the NCM transformer (see configs + report).
+"""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .ncm import sample_from_logits
+from .vqvae import Block, LayerNorm
+
+
+class _Backbone(nn.Module):
+    def __init__(
+        self,
+        vocab_size: int,
+        context_length: int,
+        n_embd: int,
+        n_layer: int,
+        n_head: int,
+        dropout: float,
+        bias: bool = True,
+    ):
+        super().__init__()
+        self.vocab_size = int(vocab_size)
+        self.context_length = int(context_length)
+        self.n_embd = int(n_embd)
+        self.n_layer = int(n_layer)
+        self.n_head = int(n_head)
+        self.dropout = float(dropout)
+        self.bias = bool(bias)
+        self.wte = nn.Embedding(self.vocab_size, self.n_embd)
+        self.wpe = nn.Embedding(self.context_length, self.n_embd)
+        self.drop = nn.Dropout(self.dropout)
+        self.blocks = nn.ModuleList(
+            [Block(self.n_embd, self.n_head, self.dropout, self.bias) for _ in range(self.n_layer)]
+        )
+        self.ln_f = LayerNorm(self.n_embd, bias=self.bias)
+        self.lm_head = nn.Linear(self.n_embd, self.vocab_size, bias=False)
+        self.lm_head.weight = self.wte.weight  # tied embeddings
+        nn.init.normal_(self.wte.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.wpe.weight, mean=0.0, std=0.02)
+
+    def embed(self, input_ids: torch.Tensor) -> torch.Tensor:
+        T = input_ids.shape[1]
+        if T > self.context_length:
+            raise ValueError(f"sequence length {T} exceeds context_length {self.context_length}")
+        pos = torch.arange(T, device=input_ids.device, dtype=torch.long)
+        return self.drop(self.wte(input_ids) + self.wpe(pos))
+
+    def run_blocks(
+        self, x: torch.Tensor, attn_mask: torch.Tensor | None = None, is_causal: bool = False
+    ) -> torch.Tensor:
+        for blk in self.blocks:
+            if is_causal and attn_mask is None:
+                # A causal mask is built once on the fly by the caller for clarity.
+                x = blk(x, attn_mask=None)
+            else:
+                x = blk(x, attn_mask=attn_mask)
+        return self.ln_f(x)
+
+    # ---- checkpoints ------------------------------------------------------
+    def config_dict(self) -> dict[str, Any]:
+        return {
+            "vocab_size": self.vocab_size,
+            "context_length": self.context_length,
+            "n_embd": self.n_embd,
+            "n_layer": self.n_layer,
+            "n_head": self.n_head,
+            "dropout": self.dropout,
+            "bias": self.bias,
+        }
+
+    def save(self, path: str | Path, extra: dict[str, Any] | None = None) -> None:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"arch": self.arch, "state_dict": self.state_dict(), "config": self.config_dict()}
+        if extra:
+            payload["extra"] = extra
+        torch.save(payload, path)
+
+
+class ARTransformer(_Backbone):
+    arch = "ar"
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        x = self.embed(input_ids)
+        T = x.shape[1]
+        # Explicit causal mask so the same Block implementation is used everywhere.
+        causal = torch.full((T, T), float("-inf"), device=x.device, dtype=x.dtype)
+        causal = torch.triu(causal, diagonal=1)
+        for blk in self.blocks:
+            x = blk(x, attn_mask=causal)
+        x = self.ln_f(x)
+        return self.lm_head(x)
+
+    def forward_with_cache(
+        self,
+        input_ids: torch.Tensor,
+        past_kv: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]]]:
+        """Causal forward pass that reuses (and extends) per-layer K/V caches."""
+        T = input_ids.shape[1]
+        past_len = int(past_kv[0][0].shape[2]) if past_kv else 0
+        if past_len + T > self.context_length:
+            raise ValueError(
+                f"sequence length {past_len + T} exceeds context_length {self.context_length}"
+            )
+        pos = torch.arange(past_len, past_len + T, device=input_ids.device, dtype=torch.long)
+        x = self.drop(self.wte(input_ids) + self.wpe(pos))
+        new_cache: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for i, blk in enumerate(self.blocks):
+            x, kv = blk.forward_cached(x, past_kv[i] if past_kv is not None else None)
+            new_cache.append(kv)
+        x = self.ln_f(x)
+        return self.lm_head(x), new_cache
+
+    def loss(
+        self,
+        prompt_ids: torch.Tensor,
+        target_ids: torch.Tensor,
+        pad_id: int,
+    ) -> dict[str, Any]:
+        P = prompt_ids.shape[1]
+        inputs = torch.cat([prompt_ids, target_ids[:, :-1]], dim=1)
+        logits = self.forward(inputs)[:, P - 1 : P - 1 + target_ids.shape[1], :]
+        V = logits.shape[-1]
+        loss = F.cross_entropy(
+            logits.reshape(-1, V).float(), target_ids.reshape(-1), ignore_index=int(pad_id)
+        )
+        with torch.no_grad():
+            pred = logits.argmax(-1)
+            valid = target_ids != int(pad_id)
+            acc = float(((pred == target_ids) & valid).sum().item() / max(1, int(valid.sum().item())))
+        return {"loss": loss, "token_acc": acc}
+
+    @torch.no_grad()
+    def generate(
+        self,
+        prompt_ids: torch.Tensor,
+        max_new_tokens: int,
+        pad_id: int,
+        eos_id: int,
+        temperature: float = 0.0,
+        top_k: int = 0,
+        top_p: float = 1.0,
+    ) -> dict[str, Any]:
+        was_training = self.training
+        self.eval()
+        try:
+            B, P = prompt_ids.shape
+            seq = prompt_ids.clone()
+            finished = torch.zeros(B, dtype=torch.bool, device=seq.device)
+            generated: list[torch.Tensor] = []
+            steps = 0
+            # Prefill the prompt once, then feed one token per step through the KV cache.
+            logits, cache = self.forward_with_cache(seq, None)
+            logits = logits[:, -1, :]
+            for _ in range(int(max_new_tokens)):
+                tok = sample_from_logits(logits, temperature, top_k, top_p)
+                tok = torch.where(finished, torch.full_like(tok, int(pad_id)), tok)
+                generated.append(tok)
+                finished = finished | (tok == int(eos_id))
+                steps += 1
+                if bool(finished.all()) or steps >= int(max_new_tokens):
+                    break
+                # Already-finished rows are fed PAD; their logits are ignored.
+                logits, cache = self.forward_with_cache(tok[:, None], cache)
+                logits = logits[:, -1, :]
+            if generated:
+                tokens = torch.stack(generated, dim=1)
+            else:
+                tokens = torch.empty((B, 0), dtype=torch.long, device=seq.device)
+            if tokens.shape[1] < max_new_tokens:
+                pad = torch.full(
+                    (B, max_new_tokens - tokens.shape[1]), int(pad_id), dtype=torch.long, device=tokens.device
+                )
+                tokens = torch.cat([tokens, pad], dim=1)
+            return {"tokens": tokens, "nfe": steps}
+        finally:
+            self.train(was_training)
+
+
+class MaskedDiffusionLM(_Backbone):
+    arch = "diffusion"
+
+    def __init__(self, *args, pad_id: int = 1, mask_id: int = 2, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pad_id = int(pad_id)
+        self.mask_id = int(mask_id)
+        self.prompt_len = None  # set by callers via prompt_ids width
+
+    def _prefix_lm_mask(self, prompt_ids: torch.Tensor, target_len: int, dtype: torch.dtype) -> torch.Tensor:
+        B, P = prompt_ids.shape
+        T = P + target_len
+        allowed = torch.zeros((T, T), dtype=torch.bool, device=prompt_ids.device)
+        allowed[:P, :P] = True
+        allowed[P:, :P] = True
+        allowed[P:, P:] = True
+        allow = allowed.unsqueeze(0).expand(B, T, T).clone()
+        pm = prompt_ids != self.pad_id
+        pm = pm.clone()
+        pm[:, 0] = True
+        allow[:, :, :P] &= pm[:, None, :]
+        mask = torch.zeros((B, 1, T, T), dtype=dtype, device=prompt_ids.device)
+        mask.masked_fill_(~allow[:, None, :, :], float("-inf"))
+        return mask
+
+    def forward_with_prompt(self, prompt_ids: torch.Tensor, target_ids: torch.Tensor) -> torch.Tensor:
+        """Return logits for target positions [B,L,V]."""
+        P = prompt_ids.shape[1]
+        input_ids = torch.cat([prompt_ids, target_ids], dim=1)
+        x = self.embed(input_ids)
+        mask = self._prefix_lm_mask(prompt_ids, target_ids.shape[1], x.dtype)
+        for blk in self.blocks:
+            x = blk(x, attn_mask=mask)
+        x = self.ln_f(x)
+        return self.lm_head(x[:, P:, :])
+
+    # ---- MDLM training objective -----------------------------------------
+    def mdlm_loss(
+        self, prompt_ids: torch.Tensor, target_ids: torch.Tensor, min_t: float = 0.05
+    ) -> dict[str, Any]:
+        B, L = target_ids.shape
+        device = target_ids.device
+        t = torch.rand(B, device=device) * (1.0 - min_t) + min_t  # [B]
+        mask = torch.rand((B, L), device=device) < t[:, None]
+        # Ensure at least one masked position per example.
+        empty = ~mask.any(dim=1)
+        if bool(empty.any()):
+            idx = torch.randint(0, L, (int(empty.sum().item()),), device=device)
+            mask[empty, idx] = True
+        noisy = torch.where(mask, torch.full_like(target_ids, self.mask_id), target_ids)
+        logits = self.forward_with_prompt(prompt_ids, noisy)
+        V = logits.shape[-1]
+        ce = F.cross_entropy(
+            logits.reshape(-1, V).float(), target_ids.reshape(-1), reduction="none"
+        ).view(B, L)
+        denom = mask.sum(dim=1).clamp(min=1).float()
+        per_ex = (ce * mask.float()).sum(dim=1) / denom
+        loss = (per_ex / t).mean()
+        with torch.no_grad():
+            pred = logits.argmax(-1)
+            acc = float(((pred == target_ids) & mask).sum().item() / max(1, int(mask.sum().item())))
+            mean_mask = float(mask.float().mean().item())
+        return {"loss": loss, "mask_acc": acc, "mean_mask": mean_mask}
+
+    # ---- sampling ---------------------------------------------------------
+    def _unmask_step(
+        self,
+        logits: torch.Tensor,
+        target: torch.Tensor,
+        remaining_steps: int,
+        mask_id: int,
+        temperature: float = 0.0,
+        top_k: int = 0,
+        top_p: float = 1.0,
+    ) -> torch.Tensor:
+        """Predict all positions and unmask the most confident masked tokens."""
+        B, L, V = logits.shape
+        device = logits.device
+        current_mask = target == int(mask_id)
+        probs = F.softmax(logits.float(), dim=-1)
+        conf = probs.max(dim=-1).values  # [B,L]
+        conf = conf.masked_fill(~current_mask, float("-inf"))
+        pred = sample_from_logits(logits, temperature, top_k, top_p)
+        target_new = target.clone()
+        for b in range(B):
+            m = current_mask[b]
+            rem = int(m.sum().item())
+            if rem == 0:
+                continue
+            n_unmask = (rem + int(remaining_steps) - 1) // int(remaining_steps)
+            n_unmask = max(1, min(rem, n_unmask))
+            scores = conf[b]
+            idx = torch.topk(scores, k=n_unmask, dim=-1).indices
+            target_new[b, idx] = pred[b, idx]
+        return target_new
+
+    @torch.no_grad()
+    def generate(
+        self,
+        prompt_ids: torch.Tensor,
+        steps: int,
+        target_len: int,
+        temperature: float = 0.0,
+        top_k: int = 0,
+        top_p: float = 1.0,
+    ) -> dict[str, Any]:
+        was_training = self.training
+        self.eval()
+        try:
+            B = prompt_ids.shape[0]
+            device = prompt_ids.device
+            target = torch.full((B, int(target_len)), self.mask_id, dtype=torch.long, device=device)
+            for s in range(int(steps)):
+                remaining = int(steps) - s
+                logits = self.forward_with_prompt(prompt_ids, target)
+                target = self._unmask_step(
+                    logits, target, remaining, self.mask_id, temperature, top_k, top_p
+                )
+            return {"tokens": target, "nfe": int(steps)}
+        finally:
+            self.train(was_training)
+
+    @torch.no_grad()
+    def sample_intermediate(
+        self,
+        prompt_ids: torch.Tensor,
+        steps: int,
+        target_len: int,
+        temperature: float = 0.0,
+    ) -> torch.Tensor:
+        """Run steps-1 deterministic denoising steps and return the masked state."""
+        was_training = self.training
+        self.eval()
+        try:
+            B = prompt_ids.shape[0]
+            device = prompt_ids.device
+            target = torch.full((B, int(target_len)), self.mask_id, dtype=torch.long, device=device)
+            for s in range(max(0, int(steps) - 1)):
+                remaining = int(steps) - s
+                logits = self.forward_with_prompt(prompt_ids, target)
+                target = self._unmask_step(logits, target, remaining, self.mask_id, temperature)
+            return target
+        finally:
+            self.train(was_training)
+
+    # ---- DUO-style distillation ------------------------------------------
+    def distill_loss(
+        self,
+        teacher: "MaskedDiffusionLM",
+        prompt_ids: torch.Tensor,
+        target_ids: torch.Tensor,
+        steps: int,
+        temperature: float = 1.0,
+    ) -> dict[str, Any]:
+        """Match teacher's final prediction from a teacher-generated intermediate state.
+
+        Progressive distillation: teacher runs `steps-1` deterministic denoising
+        steps to produce x_inter (some positions still masked); student is trained
+        to reproduce teacher's soft distribution on those remaining positions in
+        one step.  With steps=1 this reduces to matching the teacher on fully
+        masked input.
+        """
+        B, L = target_ids.shape
+        x_inter = teacher.sample_intermediate(prompt_ids, steps=steps, target_len=L)
+        with torch.no_grad():
+            teacher_logits = teacher.forward_with_prompt(prompt_ids, x_inter)
+            teacher_probs = F.softmax(teacher_logits.float() / temperature, dim=-1)
+        student_logits = self.forward_with_prompt(prompt_ids, x_inter)
+        remain = x_inter == self.mask_id
+        if int(remain.sum().item()) == 0:
+            # Degenerate batch: fall back to mismatching all-ones so we still train.
+            remain = torch.ones_like(remain)
+        log_p = F.log_softmax(student_logits.float() / temperature, dim=-1)
+        kl = (teacher_probs * (teacher_probs.clamp_min(1e-9).log() - log_p)).sum(dim=-1)
+        loss = (kl * remain.float()).sum() / remain.float().sum().clamp(min=1.0)
+        with torch.no_grad():
+            pred = student_logits.argmax(-1)
+            tpred = teacher_logits.argmax(-1)
+            agree = float(((pred == tpred) & remain).sum().item() / max(1, int(remain.sum().item())))
+            rem_frac = float(remain.float().mean().item())
+        return {"loss": loss, "agree_with_teacher": agree, "remaining_mask_frac": rem_frac}
+
+    # ---- checkpoints ------------------------------------------------------
+    def config_dict(self) -> dict[str, Any]:
+        cfg = super().config_dict()
+        cfg.update({"pad_id": self.pad_id, "mask_id": self.mask_id})
+        return cfg
+
+
+def ar_config_from_cfg(cfg: dict[str, Any], vocab_size: int) -> dict[str, Any]:
+    m = cfg["ar"]
+    return {
+        "vocab_size": int(vocab_size),
+        "context_length": int(cfg["data"]["prompt_len"]) + int(cfg["data"]["target_len"]),
+        "n_embd": int(m["n_embd"]),
+        "n_layer": int(m["n_layer"]),
+        "n_head": int(m["n_head"]),
+        "dropout": float(m.get("dropout", 0.1)),
+        "bias": bool(m.get("bias", True)),
+    }
+
+
+def diffusion_config_from_cfg(cfg: dict[str, Any], vocab_size: int, pad_id: int, mask_id: int) -> dict[str, Any]:
+    m = cfg["diffusion"]
+    return {
+        "vocab_size": int(vocab_size),
+        "context_length": int(cfg["data"]["prompt_len"]) + int(cfg["data"]["target_len"]),
+        "n_embd": int(m["n_embd"]),
+        "n_layer": int(m["n_layer"]),
+        "n_head": int(m["n_head"]),
+        "dropout": float(m.get("dropout", 0.1)),
+        "bias": bool(m.get("bias", True)),
+        "pad_id": int(pad_id),
+        "mask_id": int(mask_id),
+    }
+
+
+def build_ar(cfg: dict[str, Any], vocab_size: int) -> ARTransformer:
+    return ARTransformer(**ar_config_from_cfg(cfg, vocab_size))
+
+
+def build_diffusion(cfg: dict[str, Any], vocab_size: int, pad_id: int, mask_id: int) -> MaskedDiffusionLM:
+    return MaskedDiffusionLM(**diffusion_config_from_cfg(cfg, vocab_size, pad_id, mask_id))
+
+
+def load_model_checkpoint(
+    path: str | Path, map_location: str | torch.device = "cpu"
+) -> tuple[nn.Module, dict[str, Any], dict[str, Any]]:
+    payload = torch.load(path, map_location=map_location, weights_only=False)
+    arch = payload.get("arch")
+    cfg = payload["config"]
+    if arch == "ar":
+        model: nn.Module = ARTransformer(**cfg)
+    elif arch == "diffusion":
+        model = MaskedDiffusionLM(**cfg)
+    else:
+        raise ValueError(f"Unknown checkpoint arch: {arch}")
+    model.load_state_dict(payload["state_dict"])
+    return model, cfg, payload.get("extra", {})
+
+
+def clone_teacher_to_student(teacher: MaskedDiffusionLM) -> MaskedDiffusionLM:
+    student = MaskedDiffusionLM(**teacher.config_dict())
+    student.load_state_dict(copy.deepcopy(teacher.state_dict()))
+    return student

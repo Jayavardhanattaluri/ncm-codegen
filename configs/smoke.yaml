@@ -1,0 +1,99 @@
+# Tiny CPU-friendly configuration for smoke tests and unit-test-style runs.
+# It exercises the full pipeline on a handful of CodeParrot files.
+seed: 42
+
+paths:
+  data_dir: data_smoke
+  raw_dir: data_smoke/raw
+  processed_dir: data_smoke/processed
+  artifacts_dir: artifacts_smoke
+  results_dir: results_smoke
+
+data:
+  max_files: 14
+  max_candidates: 40
+  max_train: 24
+  max_val: 4
+  prompt_len: 48
+  target_len: 96
+  leakage_ngram: 8
+
+tokenizer:
+  vocab_size: 512
+  min_frequency: 2
+  max_chars: 200000
+
+vqvae:
+  context_length: 96
+  embed_dim: 32
+  codebook_size: 32
+  levels: [6, 12, 24, 48, 72, 96]
+  n_head: 2
+  dec_layers: 1
+  dropout: 0.0
+  commitment_cost: 0.25
+  ema_decay: 0.9
+  nested_dropout: 0.5
+  min_keep_levels: 2
+  quant_resi: true
+  quant_resi_ratio: 0.5
+  dead_code_threshold: 0.0
+
+train:
+  batch_size: 4
+  lr: 0.002
+  weight_decay: 0.01
+  grad_clip: 1.0
+  warmup_frac: 0.1
+  min_lr_ratio: 0.1
+  eval_every: 4
+  eval_batches: 2
+  log_every: 4
+  encode_batch_size: 16
+  codec_steps: 8
+  ncm_steps: 8
+  ar_steps: 8
+  diffusion_steps: 10
+
+ncm:
+  n_embd: 32
+  n_layer: 2
+  n_head: 2
+  dropout: 0.0
+  corruption_mean: 0.3
+  eval_corruption_mean: 0.0
+  loss_alpha: 0.0
+
+ar:
+  n_embd: 32
+  n_layer: 2
+  n_head: 2
+  dropout: 0.0
+
+diffusion:
+  n_embd: 32
+  n_layer: 2
+  n_head: 2
+  dropout: 0.0
+  teacher_fraction: 0.6
+  distill_steps: [1, 2]
+
+evaluation:
+  batch_size: 2
+  temperature: 0.0
+  top_k: 0
+  top_p: 1.0
+  diffusion_steps: 2
+  diffusion_steps_sweep: [1, 2]
+  timeout_seconds: 5.0
+  workers: 2
+  single_latency_examples: 2
+  mbpp_limit: 12
+  humaneval_limit: 8
+  retry:
+    enabled: true
+    models: [ncm]
+    max_retries: 1
+    temperature: 0.8
+    top_k: 20
+    top_p: 1.0
