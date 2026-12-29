@@ -160,7 +160,8 @@ Coverage includes:
 
 ## 5. Honest scope and limitations
 
-- This is a **minor-project-scale** study: ~2.6M-parameter generators, ~1.6–2.5k training functions, ~1.1k optimizer steps each, trained from scratch on a single 6 GB laptop GPU. Absolute pass@1 on MBPP/HumanEval is expected to be far below the paper's large-scale code models; the comparison is about the matched-budget behavior of coarse-to-fine parallel NCM versus AR and few-step diffusion (steps, wall-clock, accuracy, retry curve).
+- This is a **minor-project-scale** study: ~2.6M-parameter generators, 2,551 training functions after length filtering, ~1.1k optimizer steps each, trained from scratch on a single 6 GB laptop GPU. Absolute pass@1 on MBPP/HumanEval is **0.000 for all models** in this run, far below the paper's large-scale code models; the comparison is about matched-budget behavior of coarse-to-fine parallel NCM versus AR and few-step diffusion (steps, wall-clock, syntax validity, retry curve).
+- The NCM loop is especially data/codec-hungry: at 68.18% codec token accuracy and 60.0% mean level accuracy, NCM's reconstructed programs were all syntactically invalid. The pipeline is correct end-to-end, but the “NCM writer outputs valid Python” phase is **not achieved** with this 900-step codec / 1,100-step NCM budget; scaling the codec and training data is the first thing to change in a follow-up.
 - NCM generation always uses K = 8 network calls (plus one frozen codec decoder call); AR's steps depend on the generated length (up to 192); diffusion's steps are set by the sampler (primary result at 8 steps; 1–16 in the sweep).
 - "DUO-style" is a compact MDLM-teacher + progressive-distillation-student approximation, not the full DUO codebase.
 - The retry extension uses benchmark unit tests as an oracle verifier, which is stronger feedback than a typical user can provide; it is reported separately from pass@1.
@@ -169,4 +170,17 @@ Coverage includes:
 
 ## 6. Latest laptop results
 
-See [`results/summary.md`](results/summary.md) for the full tables, figures, and failure-type breakdowns. That file is regenerated from artifacts by `python -m ncm_codegen.cli report`; the numbers in this README are intentionally kept high-level to avoid drift — the summary file is the source of truth.
+Full output from the RTX 2060 laptop run (`configs/laptop.yaml`; 5,000 CodeParrot-clean files, 2,551 train / 130 val functions after the 192-token filter, 8-level codec, 1,100 generator optimizer steps each). Every generator has ~2.6M trainable parameters and was trained on the same split:
+
+| model | MBPP syntax-valid | HumanEval syntax-valid | Mean steps/answer | Mean sec/answer (batch 8) | Batch-1 median | Train time |
+| --- | --- | --- | --- | --- | --- | --- |
+| NCM (ours) | 0.0% | 0.0% | 8.0 | 0.008 s | 0.065 s | 1,283 s |
+| AR baseline | 33.1% | 15.2% | 140.3 | 0.087 s | 0.650 s | 92.5 s |
+| DUO diffusion (student) | 56.8% | 11.0% | 8.0 | 0.009 s | 0.044 s | 151.4 s |
+| MDLM teacher | 54.3% | 11.0% | 8.0 | 0.008 s | 0.046 s | 52.0 s |
+
+- **Unit-test pass@1 is 0.000 for every model on both benchmarks**, including the NCM retry extension (4 retries, 0 extra solves, 5.00 mean attempts, 40.0 cumulative steps/answer). At this minor-project scale and budget the models are not strong enough to solve MBPP/HumanEval tasks; the table therefore compares decoding steps, latency, syntax validity, and training cost rather than claiming task accuracy.
+- **NCM did not reach the “valid Python” milestone in this run:** the tokenizer round-trips 100% of validation code, but the 900-step codec reconstructs validation targets at only **68.18% greedy token accuracy / 0% exact match**, and NCM's mean validation level accuracy is **60.0%**. Compounding errors across 8 predicted levels and the frozen decoder produced malformed text on every benchmark example (syntax-valid 0%, 974/974 and 164/164 syntax errors). A larger codec/NCM budget or exact-reconstruction codec is required for NCM to emit runnable functions; this is the main negative result of the run.
+- AR needs ~122–158 tokens/answer; with a KV cache it is still ~10× slower per answer than the 8-step parallel methods. Diffusion syntax validity is non-monotonic in sampling steps (best MBPP syntax at 4 steps, 75.4%; 8-step student 56.8%; 16 steps 43.9% is out-of-distribution for the `{2,4,8}` distillation schedule).
+
+See [`results/summary.md`](results/summary.md) for the full tables, sweep, figures, and failure-type breakdowns. That file is regenerated from artifacts by `python -m ncm_codegen.cli report` — the summary file is the source of truth. All **46 tests pass** (`pytest` 33.9 s).

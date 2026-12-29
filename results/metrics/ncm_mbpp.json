@@ -1,0 +1,35 @@
+{
+  "examples": 974,
+  "pass@1": 0.0,
+  "passed": 0,
+  "syntax_valid_rate": 0.0,
+  "syntax_valid": 0,
+  "steps_per_answer": 8.0,
+  "seconds_per_answer": 0.00705871591308619,
+  "nfe_max": 8.0,
+  "fallback_used_rate": 1.0,
+  "empty_output_rate": 0.0,
+  "failures_by_type": {
+    "syntax_error": 974
+  },
+  "by_source": {
+    "mbpp": {
+      "examples": 974,
+      "pass@1": 0.0,
+      "syntax_valid_rate": 0.0
+    }
+  },
+  "model": "ncm",
+  "benchmark": "mbpp",
+  "temperature": 0.0,
+  "batch_size": 8,
+  "diffusion_steps": null,
+  "latency_batch1": {
+    "n": 8,
+    "mean_seconds": 0.06342113749997225,
+    "median_seconds": 0.06452724995324388,
+    "min_seconds": 0.05603169999085367,
+    "max_seconds": 0.06974659999832511
+  },
+  "latency_batch1_seconds_median": 0.06452724995324388
+}

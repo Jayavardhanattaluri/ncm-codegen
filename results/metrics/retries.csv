@@ -1,0 +1,3 @@
+model,label,benchmark,examples,first_attempt_pass@1,solved_rate,extra_solved,mean_attempts,mean_attempts_solved,cumulative_steps_per_answer,cumulative_seconds_per_answer,final_syntax_valid_rate,max_retries
+ncm,NCM (ours),mbpp,974,0.0,0.0,0,5.0,0.0,40.0,0.04037673213269113,0.0,4
+ncm,NCM (ours),humaneval,164,0.0,0.0,0,5.0,0.0,40.0,0.05358675792642937,0.0,4

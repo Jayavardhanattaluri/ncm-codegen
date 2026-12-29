@@ -1,0 +1,41 @@
+{
+  "examples": 974,
+  "pass@1": 0.0,
+  "passed": 0,
+  "syntax_valid_rate": 0.33059548254620125,
+  "syntax_valid": 322,
+  "steps_per_answer": 122.51334702258727,
+  "seconds_per_answer": 0.08939422135532006,
+  "nfe_max": 192.0,
+  "fallback_used_rate": 0.757700205338809,
+  "empty_output_rate": 0.0,
+  "failures_by_type": {
+    "syntax_error": 652,
+    "NameError": 208,
+    "AssertionError": 97,
+    "TypeError": 12,
+    "SyntaxError": 2,
+    "AttributeError": 2,
+    "UnboundLocalError": 1
+  },
+  "by_source": {
+    "mbpp": {
+      "examples": 974,
+      "pass@1": 0.0,
+      "syntax_valid_rate": 0.33059548254620125
+    }
+  },
+  "model": "ar",
+  "benchmark": "mbpp",
+  "temperature": 0.0,
+  "batch_size": 8,
+  "diffusion_steps": null,
+  "latency_batch1": {
+    "n": 8,
+    "mean_seconds": 0.5524525999790058,
+    "median_seconds": 0.6552347500110045,
+    "min_seconds": 0.1952935999725014,
+    "max_seconds": 0.7853569999570027
+  },
+  "latency_batch1_seconds_median": 0.6552347500110045
+}
