@@ -10,6 +10,7 @@ from typing import Any
 from .config import get, load_config, paths, save_config
 from .data import load_processed, prepare_data
 from .evaluate import run_evaluation, tokenizer_codec_metrics
+from .overfit import run_overfit
 from .report import generate_report
 from .tokenizer import CodeTokenizer, save_tokenizer_meta
 from .training import (
@@ -134,6 +135,16 @@ def cmd_report(args: argparse.Namespace) -> None:
     generate_report(cfg)
 
 
+def cmd_overfit(args: argparse.Namespace) -> None:
+    cfg = load_config(args.config)
+    run_overfit(
+        cfg,
+        device_name=args.device,
+        do_ar=not args.skip_ar,
+        do_diffusion=not args.skip_diffusion,
+    )
+
+
 def cmd_run_all(args: argparse.Namespace) -> None:
     cfg = load_config(args.config)
     P = paths(cfg)
@@ -200,6 +211,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("report", parents=[common], help="Build markdown summary, CSV tables, and figures")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("overfit", parents=[common], help="Stage 2 gate: overfit AR and fixed diffusion on 50 training functions")
+    p.add_argument("--skip-ar", action="store_true")
+    p.add_argument("--skip-diffusion", action="store_true")
+    p.set_defaults(func=cmd_overfit)
 
     p = sub.add_parser("run-all", parents=[common], help="Run full pipeline end-to-end")
     p.add_argument("--skip-prepare", action="store_true")

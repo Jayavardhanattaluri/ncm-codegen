@@ -52,12 +52,14 @@ def get(cfg: dict[str, Any], key: str, default: Any = None) -> Any:
 
 def paths(cfg: dict[str, Any]) -> dict[str, Path]:
     p = cfg.get("paths", {})
+    artifacts = resolve_path(p.get("artifacts_dir", "artifacts"))
     out = {
         "data": resolve_path(p.get("data_dir", "data")),
         "raw": resolve_path(p.get("raw_dir", "data/raw")),
         "processed": resolve_path(p.get("processed_dir", "data/processed")),
-        "artifacts": resolve_path(p.get("artifacts_dir", "artifacts")),
+        "artifacts": artifacts,
         "results": resolve_path(p.get("results_dir", "results")),
+        "tokenizer": resolve_path(p["tokenizer_dir"]) if p.get("tokenizer_dir") else artifacts / "tokenizer",
     }
     for v in out.values():
         v.mkdir(parents=True, exist_ok=True)

@@ -196,11 +196,93 @@ class ARTransformer(_Backbone):
 class MaskedDiffusionLM(_Backbone):
     arch = "diffusion"
 
-    def __init__(self, *args, pad_id: int = 1, mask_id: int = 2, **kwargs):
+    def __init__(
+        self,
+        *args,
+        pad_id: int = 1,
+        mask_id: int = 2,
+        target_len: int | None = None,
+        length_head: bool = False,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.pad_id = int(pad_id)
         self.mask_id = int(mask_id)
         self.prompt_len = None  # set by callers via prompt_ids width
+        # Padding-masked training only defines the model on target prefixes that
+        # end at EOS; positions after EOS are PAD keys and are invisible.  To
+        # start denoising in-distribution without oracle lengths, an optional
+        # prompt-only head predicts the target length (including EOS).  It is
+        # disabled by default so existing pilot checkpoints load unchanged.
+        self.target_len = int(target_len) if target_len is not None else None
+        self.use_length_head = bool(length_head)
+        if self.use_length_head:
+            if self.target_len is None or self.target_len <= 0:
+                raise ValueError("length_head=True requires a positive target_len")
+            hidden = max(16, self.n_embd // 2)
+            self.length_head = nn.Sequential(
+                nn.Linear(self.n_embd, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, self.target_len + 1),
+            )
+
+    # ---- prompt-only target-length prediction -----------------------------
+    def _prompt_pooled_features(self, prompt_ids: torch.Tensor) -> torch.Tensor:
+        """Mean-pool prompt token+position embeddings over non-pad positions."""
+        P = prompt_ids.shape[1]
+        pos = torch.arange(P, device=prompt_ids.device, dtype=torch.long)
+        x = self.wte(prompt_ids) + self.wpe(pos)[None, :, :]
+        valid = (prompt_ids != int(self.pad_id)).float()
+        valid[:, 0] = 1.0
+        return (x * valid.unsqueeze(-1)).sum(dim=1) / valid.sum(dim=1, keepdim=True).clamp(min=1.0)
+
+    def predict_length_logits(self, prompt_ids: torch.Tensor) -> torch.Tensor:
+        """Return length-class logits [B, target_len+1] from the prompt alone."""
+        if not self.use_length_head:
+            raise RuntimeError("model was built without a length head")
+        return self.length_head(self._prompt_pooled_features(prompt_ids))
+
+    def predict_length(self, prompt_ids: torch.Tensor, target_len: int | None = None) -> torch.Tensor:
+        """Predict target length including EOS, clamped to [1, target_len]."""
+        if not self.use_length_head:
+            raise RuntimeError("model was built without a length head")
+        logits = self.predict_length_logits(prompt_ids)
+        max_len = int(target_len if target_len is not None else self.target_len)
+        max_len = min(max_len, logits.shape[-1] - 1)
+        logits = logits.clone()
+        logits[..., 0] = float("-inf")
+        if max_len + 1 < logits.shape[-1]:
+            logits[..., max_len + 1 :] = float("-inf")
+        return logits.argmax(dim=-1).clamp(min=1, max=max_len)
+
+    def length_loss(self, prompt_ids: torch.Tensor, target_ids: torch.Tensor) -> dict[str, Any]:
+        """Cross-entropy on the number of real target tokens (including EOS)."""
+        if not self.use_length_head:
+            raise RuntimeError("model was built without a length head")
+        lengths = (target_ids != int(self.pad_id)).sum(dim=1).clamp(min=1, max=self.target_len)
+        logits = self.predict_length_logits(prompt_ids)
+        loss = F.cross_entropy(logits.float(), lengths)
+        with torch.no_grad():
+            acc = float((logits.argmax(dim=-1) == lengths).float().mean().item())
+        return {"loss": loss, "length_acc": acc}
+
+    def _initial_target(
+        self,
+        batch_size: int,
+        target_len: int,
+        device: torch.device,
+        lengths: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if lengths is None:
+            return torch.full((batch_size, int(target_len)), int(self.mask_id), dtype=torch.long, device=device)
+        lengths = lengths.to(device=device, dtype=torch.long).clamp(min=1, max=int(target_len))
+        pos = torch.arange(int(target_len), device=device, dtype=torch.long)[None, :]
+        active = pos < lengths[:, None]
+        return torch.where(
+            active,
+            torch.full((batch_size, int(target_len)), int(self.mask_id), dtype=torch.long, device=device),
+            torch.full((batch_size, int(target_len)), int(self.pad_id), dtype=torch.long, device=device),
+        )
 
     def _prefix_lm_mask(
         self,
@@ -314,24 +396,37 @@ class MaskedDiffusionLM(_Backbone):
         self,
         prompt_ids: torch.Tensor,
         steps: int,
-        target_len: int,
+        target_len: int | None = None,
         temperature: float = 0.0,
         top_k: int = 0,
         top_p: float = 1.0,
+        lengths: torch.Tensor | None = None,
     ) -> dict[str, Any]:
+        """Denoise target tokens from an initial all-MASK (or length-trimmed) state.
+
+        With a length head (and no explicit ``lengths``), the prompt-only head
+        predicts each target's active length first.  Positions at or beyond the
+        predicted length are initialized as PAD and never become MASK keys, so
+        sampling stays inside the padding-masked training distribution.  Legacy
+        models without a length head keep the original all-MASK over
+        ``target_len`` behavior for pilot reproducibility.
+        """
         was_training = self.training
         self.eval()
         try:
             B = prompt_ids.shape[0]
             device = prompt_ids.device
-            target = torch.full((B, int(target_len)), self.mask_id, dtype=torch.long, device=device)
+            L = int(target_len if target_len is not None else self.target_len)
+            if lengths is None and self.use_length_head:
+                lengths = self.predict_length(prompt_ids, target_len=L)
+            target = self._initial_target(B, L, device, lengths)
             for s in range(int(steps)):
                 remaining = int(steps) - s
                 logits = self.forward_with_prompt(prompt_ids, target)
                 target = self._unmask_step(
                     logits, target, remaining, self.mask_id, temperature, top_k, top_p
                 )
-            return {"tokens": target, "nfe": int(steps)}
+            return {"tokens": target, "nfe": int(steps), "lengths": lengths}
         finally:
             self.train(was_training)
 
@@ -342,14 +437,23 @@ class MaskedDiffusionLM(_Backbone):
         steps: int,
         target_len: int,
         temperature: float = 0.0,
+        lengths: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Run steps-1 deterministic denoising steps and return the masked state."""
+        """Run steps-1 deterministic denoising steps and return the masked state.
+
+        When ``lengths`` is given, only those active target positions start as
+        MASK and all later positions start as PAD.  This is the state
+        distribution used by padding-masked training and by ``distill_loss``.
+        """
         was_training = self.training
         self.eval()
         try:
             B = prompt_ids.shape[0]
             device = prompt_ids.device
-            target = torch.full((B, int(target_len)), self.mask_id, dtype=torch.long, device=device)
+            L = int(target_len)
+            if lengths is None and self.use_length_head:
+                lengths = self.predict_length(prompt_ids, target_len=L)
+            target = self._initial_target(B, L, device, lengths)
             for s in range(max(0, int(steps) - 1)):
                 remaining = int(steps) - s
                 logits = self.forward_with_prompt(prompt_ids, target)
@@ -373,11 +477,18 @@ class MaskedDiffusionLM(_Backbone):
         steps to produce x_inter (some positions still masked); student is trained
         to reproduce teacher's soft distribution on those remaining positions in
         one step.  With steps=1 this reduces to matching the teacher on fully
-        masked input.
+        masked input (the all-MASK state needed at inference step 1).
+
+        Teacher rollouts use the true active target length of each example
+        (tokens through EOS); positions after EOS stay PAD rather than MASK, so
+        teacher and student never see out-of-distribution MASK padding keys.
         """
         B, L = target_ids.shape
         valid = target_ids != int(self.pad_id)
-        x_inter = teacher.sample_intermediate(prompt_ids, steps=steps, target_len=L)
+        lengths = valid.sum(dim=1)
+        x_inter = teacher.sample_intermediate(
+            prompt_ids, steps=steps, target_len=L, lengths=lengths
+        )
         with torch.no_grad():
             teacher_logits = teacher.forward_with_prompt(prompt_ids, x_inter)
             teacher_probs = F.softmax(teacher_logits.float() / temperature, dim=-1)
@@ -404,7 +515,14 @@ class MaskedDiffusionLM(_Backbone):
     # ---- checkpoints ------------------------------------------------------
     def config_dict(self) -> dict[str, Any]:
         cfg = super().config_dict()
-        cfg.update({"pad_id": self.pad_id, "mask_id": self.mask_id})
+        cfg.update(
+            {
+                "pad_id": self.pad_id,
+                "mask_id": self.mask_id,
+                "target_len": self.target_len,
+                "length_head": self.use_length_head,
+            }
+        )
         return cfg
 
 
@@ -433,6 +551,8 @@ def diffusion_config_from_cfg(cfg: dict[str, Any], vocab_size: int, pad_id: int,
         "bias": bool(m.get("bias", True)),
         "pad_id": int(pad_id),
         "mask_id": int(mask_id),
+        "target_len": int(cfg["data"]["target_len"]) if cfg.get("data", {}).get("target_len") is not None else None,
+        "length_head": bool(m.get("length_head", False)),
     }
 
 

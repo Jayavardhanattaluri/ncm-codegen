@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 import torch
 
 from ncm_codegen.baselines import (
@@ -212,6 +213,85 @@ def test_distill_loss_has_no_teacher_grad_and_trains_student():
     # steps=1 is the special case of matching the teacher on fully masked target.
     out1 = student.distill_loss(teacher, prompt, target, steps=1)
     assert torch.isfinite(out1["loss"])
+
+
+def test_diffusion_length_head_and_padding_aware_generation():
+    model = make_diffusion(
+        vocab=32, P=6, L=8, seed=7, context_length=24, target_len=8, length_head=True
+    )
+    prompt = torch.tensor([[5, 6, 7, 1, 1, 1], [8, 9, 1, 1, 1, 1]])
+    target = torch.tensor(
+        [[10, 11, 12, 0, 1, 1, 1, 1], [13, 14, 0, 1, 1, 1, 1, 1]]
+    )
+    out = model.length_loss(prompt, target)
+    assert torch.isfinite(out["loss"]) and 0.0 <= out["length_acc"] <= 1.0
+    out["loss"].backward()
+    assert model.length_head[0].weight.grad is not None
+
+    model.eval()
+    with torch.no_grad():
+        for p in model.length_head.parameters():
+            p.zero_()
+        model.length_head[-1].bias[4] = 10.0  # force predicted length 4 for both rows
+    # Length-trimmed sampling starts with MASK only on active positions and PAD after.
+    init = model.sample_intermediate(
+        prompt, steps=1, target_len=8, lengths=torch.tensor([4, 3])
+    )
+    assert (init[0, :4] == model.mask_id).all() and (init[0, 4:] == model.pad_id).all()
+    assert (init[1, :3] == model.mask_id).all() and (init[1, 3:] == model.pad_id).all()
+    gen = model.generate(prompt, steps=2, target_len=8)
+    assert gen["lengths"].tolist() == [4, 4]
+    assert not (gen["tokens"] == model.mask_id).any()
+    assert (gen["tokens"][:, 4:] == model.pad_id).all()
+
+
+def test_diffusion_length_head_requires_target_len():
+    with pytest.raises(ValueError, match="target_len"):
+        make_diffusion(vocab=32, length_head=True)
+
+
+def test_distill_loss_is_padding_invariant_and_includes_all_mask_state():
+    torch.manual_seed(9)
+    teacher = make_diffusion(vocab=32, P=6, L=16, seed=9, context_length=22)
+    student = clone_teacher_to_student(teacher)
+    teacher.eval()
+    student.train()
+    prompt = torch.tensor([[5, 6, 7, 1, 1, 1]])
+    valid = [10, 11, 12, 0]
+    target_short = torch.tensor([valid + [1] * 4])
+    target_long = torch.tensor([valid + [1] * 12])
+    out_short = student.distill_loss(teacher, prompt, target_short, steps=2)
+    out_long = student.distill_loss(teacher, prompt, target_long, steps=2)
+    assert torch.allclose(out_short["loss"], out_long["loss"], atol=1e-6)
+    assert abs(out_short["remaining_mask_frac"] - out_long["remaining_mask_frac"]) < 1e-6
+    # Teacher rollouts keep positions after EOS as PAD, never as MASK keys.
+    x_inter = teacher.sample_intermediate(
+        prompt, steps=1, target_len=16, lengths=torch.tensor([4])
+    )
+    assert (x_inter[0, :4] == teacher.mask_id).all() and (x_inter[0, 4:] == teacher.pad_id).all()
+    # steps=1 distills on the fully masked active prefix used at inference step 1.
+    out_one = student.distill_loss(teacher, prompt, target_long, steps=1)
+    assert abs(out_one["remaining_mask_frac"] - 1.0) < 1e-6
+
+
+def test_length_head_checkpoint_roundtrip(tmp_path):
+    model = make_diffusion(
+        vocab=32, P=6, L=8, seed=12, context_length=24, target_len=8, length_head=True
+    )
+    model.eval()
+    prompt = torch.randint(3, 30, (2, 6))
+    with torch.no_grad():
+        before_logits = model.predict_length_logits(prompt)
+        before_gen = model.generate(prompt, steps=2, target_len=8)
+    path = tmp_path / "diff.pt"
+    model.save(path)
+    loaded, cfg, _ = load_model_checkpoint(path)
+    loaded.eval()
+    assert cfg["length_head"] is True and cfg["target_len"] == 8
+    with torch.no_grad():
+        assert torch.allclose(before_logits, loaded.predict_length_logits(prompt), atol=1e-6)
+        after_gen = loaded.generate(prompt, steps=2, target_len=8)
+    assert torch.equal(before_gen["tokens"], after_gen["tokens"])
 
 
 def test_clone_teacher_is_independent_copy():

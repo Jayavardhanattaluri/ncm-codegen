@@ -1,0 +1,69 @@
+# Stage 2 overfit gate configuration (review/rebuild plan).
+# Same generator architecture/data format as the laptop pilot, but trained on
+# only the first 50 usable training functions and written to separate
+# artifacts/overfit50 and results/overfit50 directories so the pilot assets
+# and results are not overwritten.
+seed: 42
+
+paths:
+  data_dir: data
+  raw_dir: data/raw
+  processed_dir: data/processed
+  tokenizer_dir: artifacts/tokenizer
+  artifacts_dir: artifacts/overfit50
+  results_dir: results/overfit50
+
+data:
+  prompt_len: 128
+  target_len: 192
+
+tokenizer:
+  vocab_size: 4096
+
+ar:
+  n_embd: 192
+  n_layer: 4
+  n_head: 3
+  dropout: 0.1
+
+diffusion:
+  n_embd: 192
+  n_layer: 4
+  n_head: 3
+  dropout: 0.1
+  # Prompt-only target-length predictor: keeps positions after the active EOS
+  # as PAD keys during sampling (padding-masked training never shows MASK
+  # keys after EOS).
+  length_head: true
+  length_loss_weight: 1.0
+  teacher_fraction: 0.7
+  # Include 1 so the student is distilled on the fully masked state used at
+  # inference step 1 (teacher takes 0 steps when steps=1).
+  distill_steps: [1, 2, 4, 8]
+
+train:
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.01
+  grad_clip: 1.0
+  warmup_frac: 0.05
+  min_lr_ratio: 0.1
+  eval_every: 100
+  eval_batches: 8
+  log_every: 25
+
+overfit:
+  n_functions: 50
+  threshold: 0.9
+  ar_steps: 1000
+  # 3500 teacher steps + 1500 student distillation steps.  The first run
+  # stopped the teacher at 1440 steps (mask_acc 0.992, but only 42/50 exact
+  # from true-length all-MASK); extending to ~3.4k reached 50/50, and the
+  # fixed padding-aware distillation reached 50/50 by 600 student steps.
+  diffusion_steps: 5000
+
+evaluation:
+  batch_size: 8
+  temperature: 0.0
+  diffusion_steps: 8
+  diffusion_steps_sweep: [1, 2, 4, 8, 16]

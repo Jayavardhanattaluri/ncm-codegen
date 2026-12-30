@@ -1,0 +1,87 @@
+{
+  "training": {
+    "params_total": 2664961,
+    "params_trainable": 2664961,
+    "train_seconds": 285.18187019997276,
+    "optimizer_steps": 3500,
+    "steps_per_second": 12.272869932249762,
+    "seconds_per_step": 0.08148053434284937,
+    "peak_cuda_memory_mb": 923.25146484375,
+    "batch_size": 32,
+    "val_mdlm_loss": 0.00010742155456682666,
+    "val_mask_acc": 1.0,
+    "val_examples": 50,
+    "val_length_loss": 1.3384526100708172e-05,
+    "val_length_acc": 1.0,
+    "stage": "overfit50_mdlm_teacher",
+    "train_examples": 50
+  },
+  "config": {
+    "seed": 42,
+    "paths": {
+      "data_dir": "data",
+      "raw_dir": "data/raw",
+      "processed_dir": "data/processed",
+      "tokenizer_dir": "artifacts/tokenizer",
+      "artifacts_dir": "artifacts/overfit50",
+      "results_dir": "results/overfit50"
+    },
+    "data": {
+      "prompt_len": 128,
+      "target_len": 192
+    },
+    "tokenizer": {
+      "vocab_size": 4096
+    },
+    "ar": {
+      "n_embd": 192,
+      "n_layer": 4,
+      "n_head": 3,
+      "dropout": 0.1
+    },
+    "diffusion": {
+      "n_embd": 192,
+      "n_layer": 4,
+      "n_head": 3,
+      "dropout": 0.1,
+      "length_head": true,
+      "length_loss_weight": 1.0,
+      "teacher_fraction": 0.7,
+      "distill_steps": [
+        1,
+        2,
+        4,
+        8
+      ]
+    },
+    "train": {
+      "batch_size": 32,
+      "lr": 0.001,
+      "weight_decay": 0.01,
+      "grad_clip": 1.0,
+      "warmup_frac": 0.05,
+      "min_lr_ratio": 0.1,
+      "eval_every": 100,
+      "eval_batches": 8,
+      "log_every": 25
+    },
+    "overfit": {
+      "n_functions": 50,
+      "threshold": 0.9,
+      "ar_steps": 1000,
+      "diffusion_steps": 5000
+    },
+    "evaluation": {
+      "batch_size": 8,
+      "temperature": 0.0,
+      "diffusion_steps": 8,
+      "diffusion_steps_sweep": [
+        1,
+        2,
+        4,
+        8,
+        16
+      ]
+    }
+  }
+}

@@ -160,6 +160,7 @@ def generate_for_prompts(
                 {
                     "prompt": batch_prompts[j],
                     "code": out["codes"][j],
+                    "token_ids": out["token_ids"][j],
                     "nfe": int(out["nfe"][j]),
                     "seconds": float(per_example_seconds),
                     "batch_seconds": float(out["batch_seconds"]),

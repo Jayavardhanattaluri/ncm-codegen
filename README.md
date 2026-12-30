@@ -4,7 +4,7 @@ A small, reproducible implementation of the abstract **"Next-Concept Modeling fo
 
 1. **NCM (ours)** – a multiscale residual VQ-VAE codec turns a Python function into 8 coarse-to-fine code levels; an NCM transformer predicts all levels coarsely-to-finely in **K = 8 parallel network evaluations**, then the frozen codec decoder reconstructs tokens.
 2. **AR baseline** – a causal decoder-only transformer trained on the same tokenized data, generating one token at a time.
-3. **Distilled masked-diffusion baseline** – a masked diffusion LM (MDLM) teacher (60% of the step budget) followed by a progressive-distillation student (40%), sampled with a few denoising steps.
+3. **Distilled masked-diffusion baseline** – a masked diffusion LM (MDLM) teacher followed by a progressive-distillation student (60/40 teacher/student step split in the pilot, 70/30 in the Stage 2 overfit run), sampled with a few denoising steps.
 
 Everything runs on a laptop with a 6 GB GPU (RTX 2060 in this workspace); a tiny CPU-friendly `configs/smoke.yaml` is included for testing.
 
@@ -34,6 +34,9 @@ python -m venv .venv
 # Tiny end-to-end smoke run (fetches 14 CodeParrot files; ~30 s on CUDA)
 .venv\Scripts\python.exe -m ncm_codegen.cli run-all --config configs/smoke.yaml --device cuda
 
+# Stage 2 gate: overfit AR and padding-fixed distilled diffusion on 50 training functions
+.venv\Scripts\python.exe -m ncm_codegen.cli overfit --config configs/overfit50.yaml --device cuda
+
 # Unit + integration tests
 .venv\Scripts\python.exe -m pytest
 ```
@@ -59,6 +62,7 @@ Individual stages are also available as subcommands (all accept `--config` and `
 | `train-ncm` | Encodes targets into codes with the frozen codec, trains NCM |
 | `train-ar` | Trains the matched causal AR baseline |
 | `train-diffusion` | Trains MDLM teacher then progressive-distillation student (distilled masked diffusion) |
+| `overfit` | Stage 2 gate: overfits AR and padding-fixed distilled diffusion on 50 training functions and checks exact reproduction |
 | `evaluate` | Greedy generation, syntax + unit-test evaluation, latency/steps, diffusion step sweep, and test-failure retry extension |
 | `metrics` | Recomputes tokenizer round-trip / codec hierarchy metrics only |
 | `report` | Builds `results/summary.md`, CSV tables and figures |
@@ -102,8 +106,9 @@ Adapted from the MIT-licensed upstream `models/vae.py` / `models/quant.py` (Hydr
 ### 2.5 Baselines (`ncm_codegen/baselines.py`)
 
 - **AR:** decoder-only causal transformer with tied input/output embeddings, prompt+target context length `128+192=320`, next-token cross-entropy ignoring padding. Generation is greedy with a per-layer KV cache (prompt prefill then one token per step; NFE = tokens generated until EOS). The cache path is verified against a full-prefix forward in `tests/test_baselines.py`.
-- **Distilled masked diffusion:** masked diffusion LM (MDLM-style masked-token cross-entropy with `1/t` weighting, prefix visible, target fully bidirectional). **Teacher stage:** 660 steps (60% of 1100). **Student stage:** initialized from the teacher, 440 steps of progressive distillation — the teacher runs `k-1` deterministic confidence-unmasking steps (`k` sampled from `{2,4,8}`), then the student is trained to match the teacher's soft distribution on the still-masked positions. The student checkpoint (`diffusion.pt`) is the evaluated distilled masked-diffusion baseline; the un-distilled teacher is also evaluated. Sampling uses confidence-based parallel unmasking in a fixed number of steps.
-  - **Stage 1 padding fix (code only; saved checkpoints predate it):** target padding keys are now masked in attention alongside padded prompt keys; `mdlm_loss` and `distill_loss` ignore padded target positions in the cross-entropy/KL, `mask_acc`, and mean-mask statistics, while EOS remains a real target and decoding cuts at the first EOS. The saved pilot checkpoints and training logs were produced before this fix (`diffusion_train.json` still records its padding-inclusive `val_mask_acc`). The step sweep `{1,2,4,8,16}` is therefore a pilot artifact and is **not** used for any claim until the diffusion baseline is retrained with the fixed objective.
+- **Distilled masked diffusion:** masked diffusion LM (MDLM-style masked-token cross-entropy with `1/t` weighting, prefix visible, target fully bidirectional). **Teacher stage:** MDLM training. **Student stage:** initialized from the teacher and progressively distilled — the teacher runs `k-1` deterministic confidence-unmasking steps, then the student is trained to match the teacher's soft distribution on the still-masked positions. The student checkpoint (`diffusion.pt`) is the evaluated distilled masked-diffusion baseline; the un-distilled teacher (`diffusion_teacher.pt`) is also evaluated. Sampling uses confidence-based parallel unmasking in a fixed number of steps.
+  - **Stage 1 padding fix (code only; saved pilot checkpoints predate it):** target padding keys are masked in attention alongside padded prompt keys; `mdlm_loss` and `distill_loss` ignore padded target positions in the cross-entropy/KL, `mask_acc`, and mean-mask statistics, while EOS remains a real target and decoding cuts at the first EOS. The saved pilot checkpoints and training logs were produced before this fix (`diffusion_train.json` still records its padding-inclusive `val_mask_acc`, and pilot distillation sampled `k ∈ {2,4,8}`). Pilot diffusion syntax and step-sweep numbers remain withdrawn.
+  - **Stage 2 padding-aware baseline:** padding-masked training only presents a contiguous active target prefix ending at EOS; positions after EOS are PAD keys and invisible. Starting sampling from all-MASK over the full `target_len=192` is therefore out of distribution, and pilot distillation rollouts had the same mismatch. The Stage 2 config (`configs/overfit50.yaml`) enables `diffusion.length_head: true`: a small prompt-only MLP predicts the target length including EOS from mean-pooled prompt embeddings (no target length is used at generation time). Sampling initializes MASK only on positions before the predicted EOS and PAD after it, so later positions never act as MASK keys. `distill_loss` rolls the teacher out on each example's true active length with PAD after EOS, and `distill_steps` now includes `1`, which trains the student on the fully masked state used at inference step 1. The prompt-only length head is frozen during denoising distillation. Legacy pilot checkpoints/configs without `length_head` keep the old all-MASK path for reproducibility.
 
 ### 2.6 Matched budget
 
@@ -115,7 +120,7 @@ Adapted from the MIT-licensed upstream `models/vae.py` / `models/quant.py` (Hydr
 | Training data | same tokenized split: 2,593 train / 124 val functions kept after the `target_len=192` filter (of 4,000 / 200) | same | same |
 | Eval decoding | greedy, batch 8 | greedy, batch 8 | greedy, batch 8, 8 steps (sweep 1–16) |
 
-Training time, parameter count, peak CUDA memory, optimizer steps, and validation metrics are logged per model to `results/metrics/*_train.json` and `artifacts/logs/*_history.json`.
+Training time, parameter count, peak CUDA memory, optimizer steps, and validation metrics are logged per model to `results/metrics/*_train.json` and `artifacts/logs/*_history.json`. The Stage 2 overfit gate uses its own schedule in `configs/overfit50.yaml` (AR 1,000 steps; diffusion 5,000 steps = 3,500 teacher + 1,500 student) and is reported separately in §6.
 
 ### 2.7 Evaluation (`ncm_codegen/evaluate.py`, `ncm_codegen/generation.py`)
 
@@ -131,26 +136,28 @@ Training time, parameter count, peak CUDA memory, optimizer steps, and validatio
 ```
 ncm-codegen/
 ├── configs/
-│   ├── laptop.yaml          # RTX 2060 run (5000 files, 8-level VQ-VAE, 1100 generator steps)
+│   ├── laptop.yaml          # Stage 1 pilot: RTX 2060 run (5000 files, 8-level VQ-VAE, 1100 generator steps)
+│   ├── overfit50.yaml       # Stage 2: 50-function overfit gate with padding-aware distillation diffusion
 │   └── smoke.yaml           # tiny CPU/CUDA-friendly end-to-end run
 ├── ncm_codegen/
-│   ├── cli.py               # subcommands: prepare-data, train-*, evaluate, metrics, report, run-all
+│   ├── cli.py               # subcommands: prepare-data, train-*, overfit, evaluate, metrics, report, run-all
 │   ├── config.py            # YAML loading + project-root path resolution
 │   ├── data.py              # CodeParrot/MBPP/HumanEval download, AST extraction, leakage filter
 │   ├── tokenizer.py         # ByteLevel BPE wrapper with special tokens
 │   ├── vqvae.py             # multiscale residual VQ-VAE (EMA, nested dropout, STE, residual convs)
 │   ├── ncm.py               # NCM transformer (prefix-LM, level queries, block-diagonal mask, corruption)
-│   ├── baselines.py         # AR transformer + MDLM distillation diffusion model
+│   ├── baselines.py         # AR transformer + MDLM distillation diffusion model (length head optional)
+│   ├── overfit.py           # Stage 2 selection, overfit training, exact-reproduction gate
 │   ├── training.py          # tokenization, shared optimizer/schedule, training loops, checkpoints
 │   ├── generation.py        # batched generation + timing wrappers
 │   ├── evaluate.py          # syntax/unit-test harness, metrics, sweep, retry extension
 │   ├── report.py            # markdown/CSV summary + matplotlib figures
 │   └── utils.py             # seeding, device, JSON/JSONL IO, logging
-├── tests/                   # 51 unit + integration tests (pytest)
+├── tests/                   # 61 unit + integration tests (pytest)
 ├── third_party/ncm/         # untouched shallow clone of HazyResearch/ncm (reference only)
-├── data/                    # downloaded raw + processed data (git-ignored)
-├── artifacts/               # checkpoints + training logs (git-ignored)
-└── results/                 # summary.md, metrics/*.json+csv, generations, report/*.png
+├── data/                    # downloaded raw + processed data (tracked for reproducibility)
+├── artifacts/               # checkpoints + training logs (pilot + overfit50)
+└── results/                 # summary.md, metrics/*.json+csv, generations, report/*.png, overfit50/
 ```
 
 ---
@@ -169,13 +176,14 @@ Coverage includes:
 - AR causality, tied embeddings, padding-ignored loss, KV-cache/full-forward equivalence, generation; diffusion prompt **and target** padding masks, padding-invariant MDLM loss (including EOS as a real target), EOS cut in decoding, parallel unmasking, intermediate states, distillation without teacher gradients and student updates, independent student clone, checkpoint round-trip;
 - function extraction, leakage filter (exact / 8-gram / long-line / clean), tokenizer length-filtering, benchmark format sanity, real processed data leakage audit, HumanEval stored reference indentation, and reference-solution harness checks (all 164 HumanEval + 25 MBPP references pass);
 - unit-test executor pass/fail/syntax/fallback/timeout/aggregation/retry control flow, strict syntax validity vs parse-only junk (docstring/`pass`/`...`/malformed continuations), parse-rate and junk-share aggregation;
+- Stage 2 overfit helpers: exact-through-EOS reproduction metric (code and token sequence), deterministic first-50-fitting-row selection, tokenizer path override, length-head loss/training, padding-aware generation (MASK only before predicted EOS, PAD after), padding-invariant distillation including the fully masked `k=1` state, length-head checkpoint round-trip, and a tiny CPU end-to-end `overfit` run;
 - a full CPU end-to-end smoke pipeline test using synthetic data through the real CLI, checkpoints, evaluation and report.
 
 ---
 
 ## 5. Honest scope and limitations
 
-- **This is a pilot run, not a research result.** After the January review/rebuild plan, Stage 1 fixed the evaluator, HumanEval reference indentation, and the diffusion padding loss and rescored the saved checkpoints **without retraining**. The diffusion checkpoints/logs predate the padding fix, so all diffusion numbers below remain pilot artifacts; the old diffusion syntax-valid figures (56.8% MBPP / 10.4% HumanEval) and step-sweep claims have been **withdrawn** and will be replaced only after retraining with the fixed objective. Stages 2+ (overfit check, codec repair, NCM training, multi-seed comparison, scaling data) are not yet done.
+- **The benchmark results in §7 are still the Stage 1 pilot, not a research result.** The January review/rebuild plan's Stage 1 fixed the evaluator, HumanEval reference indentation, and the diffusion padding loss and rescored the saved checkpoints **without retraining**. The saved pilot diffusion checkpoints/logs predate the padding fix, so all pilot diffusion numbers remain pilot artifacts; the old diffusion syntax-valid figures (56.8% MBPP / 10.4% HumanEval) and step-sweep claims have been **withdrawn** and will be replaced only after retraining with the fixed objective. **Stage 2 (the 50-function overfit gate) has passed** for AR and the padding-aware distilled diffusion baseline (§6), but that is a memorization check on 50 training functions, not benchmark generalization. Stages 3–5 (codec ≥95% token accuracy, NCM on the 50 then full data, 3-seed equal-step/equal-time comparison, scaling data) are not yet done.
 - This is a **minor-project-scale** study: ~2.6M-parameter generators, 2,593 training functions after length filtering, ~1.1k optimizer steps each, trained from scratch on a single 6 GB laptop GPU. Absolute pass@1 on MBPP/HumanEval is **0.000 for all models** in this run, far below the paper's large-scale code models; the comparison is about matched-budget behavior of coarse-to-fine parallel NCM versus AR and few-step diffusion (steps, wall-clock, syntax validity, retry curve).
 - The NCM loop is especially data/codec-hungry: at 68.04% codec token accuracy (rescored on the refreshed validation split) and 60.0% mean level accuracy, NCM's reconstructed programs are junk under the strict metric (parse rate and strict syntax-valid rate are reported separately in the results). The pipeline is correct end-to-end, but the “NCM writer outputs valid Python” phase is **not achieved** with this 900-step codec / 1,100-step NCM budget; scaling the codec and training data is the first thing to change in a follow-up.
 - NCM generation always uses K = 8 network calls (plus one frozen codec decoder call); AR's steps depend on the generated length (up to 192); diffusion's steps are set by the sampler (primary result at 8 steps; 1–16 in the sweep).
@@ -184,7 +192,25 @@ Coverage includes:
 - Generated code is executed in isolated subprocesses with a timeout, but not in an OS-level security sandbox. Only run trusted benchmarks/code.
 - The prepared dataset, checkpoints, and laptop outputs are tracked in Git for convenience/reproducibility; only the local `.venv`, caches, and tiny smoke-run outputs are ignored. Rerunning `run-all` reproduces the prepared assets deterministically given the same seeds and remote dataset rows.
 
-## 6. Latest laptop results — Stage 1 pilot rescoring (no retraining)
+## 6. Stage 2 overfit gate — PASS (50 training functions)
+
+The rebuild plan requires AR and the fixed diffusion baseline to reproduce **the same 50 training functions** at ≥90% before scaling. This is a **memorization check, not a benchmark generalization result**: the 50 functions are used for both training and evaluation.
+
+Config: `configs/overfit50.yaml`; the first 50 processed-train rows whose prompt fits `prompt_len=128` and whose code+EOS fits `target_len=192` (19 target-too-long rows skipped before the 50th selection, 0 prompt-too-long; targets are 18–180 tokens including EOS, mean 79.7). Outputs are isolated under `artifacts/overfit50/` and `results/overfit50/` (`summary.md`, `overfit_summary.json`, per-example generations, training metrics, and selection ids). Exact reproduction requires both the decoded code and the token sequence through the first EOS to match.
+
+| model | optimizer steps | params (total / trainable) | sampling steps | mean sec/answer (batch 8) | train seconds | exact code | exact tokens incl EOS | strict syntax | gate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AR baseline | 1,000 | 2,627,712 / 2,627,712 | to EOS (mean 79.7) | 0.083 s | 77.5 s | 50/50 (100.0%) | 50/50 (100.0%) | 100.0% | **PASS** |
+| Distilled masked diffusion (student) | 5,000 (3,500 teacher + 1,500 distillation) | 2,664,961 / 2,627,712 | 8 | 0.012 s | 576.8 s (student phase 291.6 s) | 48/50 (96.0%) | 48/50 (96.0%) | 96.0% | **PASS** |
+| MDLM teacher | 3,500 | 2,664,961 / 2,664,961 | 8 | 0.009 s | 285.2 s | 50/50 (100.0%) | 50/50 (100.0%) | 100.0% | reference |
+
+- **AR reproduces all 50 functions** after 1,000 optimizer steps (it already reached fit token accuracy 1.000 by step 400).
+- **Padding-aware distilled diffusion reproduces 48/50 (96.0%), both exact code and exact tokens through EOS.** The teacher reproduces 50/50. The two student misses (`train/3189`, `train/2440`) are single-token substitutions inside long functions, not EOS/length failures; the student's prompt-only length predictions are 100% accurate on all 50.
+- **Why the first Stage 2 attempt failed and what changed:** with padding-masked training, the model only sees a contiguous target prefix ending at EOS (positions after EOS are PAD keys and invisible), so sampling from all-MASK over the full 192-token target was out of distribution. The teacher's random-mask fit accuracy reached 0.992 at 1,440 steps but exact reproduction from true-length all-MASK was only 42/50 (and 0/50 from full-length all-MASK), while the student's distillation rollouts had the same mismatch and its `distill_steps=[2,4,8]` never included the fully masked state used at inference step 1. The fixed baseline (1) predicts each target's active length including EOS with a small prompt-only MLP (`diffusion.length_head: true`, 37,249 parameters, ~1.4% over AR; the transformer itself stays matched at 2,627,712 parameters), initializes MASK only before the predicted EOS and PAD after it, and (2) distills from teacher rollouts restricted to each example's true active length with PAD after EOS, including `k=1` (fully masked) in `distill_steps`. The student's length head is frozen during denoising distillation.
+- **Step sweep is only an overfit diagnostic:** teacher is 50/50 at steps 1, 2, 4, 8, 16; student is 50/50 at 1, 2, 4 and 48/50 at 8, 16. Because these are memorized training functions, this does not establish a benchmark step-sweep claim; the primary Stage 2 result uses 8 steps.
+- The pre-fix buggy Stage 2 attempt (AR 50/50, diffusion 0/50) is preserved in the git history only; the committed `results/overfit50/` files are from the passing run above. This gate says nothing about MBPP/HumanEval generalization; Stage 3 (codec) is next.
+
+## 7. Latest laptop results — Stage 1 pilot rescoring (no retraining)
 
 **Pilot only.** These numbers rescore the saved checkpoints with the corrected strict evaluator and fixed diffusion code. They are **not** a final research result: the diffusion checkpoints predate the padding-loss fix, the generator checkpoints predate the refreshed leakage split, and no model has been retrained yet. The old diffusion syntax-valid figures and step-sweep claims are withdrawn.
 
@@ -202,11 +228,11 @@ Run config: `configs/laptop.yaml`; 5,000 CodeParrot-clean files; processed split
 - **Diffusion outputs are almost entirely junk under the strict metric:** the saved student checkpoint (trained with the old padding-inclusive loss) has 0.0% strict syntax validity on both benchmarks and 97–100% of outputs are syntax errors; parse rate is 2.6% MBPP / 0.0% HumanEval (25 MBPP + 0 HumanEval outputs parse, all junk). The teacher is 0.0% strict on both (0.0% / 0.6% parse). The retrained diffusion baseline is required before any syntax or step-sweep claim — the current sweep (`{1,2,4,8,16}`) is 0.0% strict everywhere and 100% junk, so no cost/accuracy curve is claimed.
 - **NCM did not reach the “valid Python” milestone in this pilot:** the tokenizer round-trips 100% of validation code, but the 900-step codec (rescored on the refreshed validation split) reconstructs targets at **68.04% greedy token accuracy / 0% exact match**, and NCM's mean validation level accuracy is **60.0%**. Compounding errors across 8 predicted levels and the frozen decoder produce outputs that fail even parsing in execution context (parse rate 0.0%, strict syntax-valid 0.0%, junk 100%; 974/974 and 164/164 syntax errors). A larger codec/NCM budget or exact-reconstruction codec is required for NCM to emit runnable functions; this is the main negative result of the pilot and the motivation for Stages 2+ of the rebuild plan.
 - AR needs ~123–160 tokens/answer; with a KV cache it is still roughly an order of magnitude slower per answer than the 8-step parallel methods. Diffusion's wall-clock is not a meaningful advantage while its outputs are junk.
-- These benchmark numbers were regenerated with the strict evaluator after the HumanEval reference-indentation, leakage-refresh, and diffusion-padding fixes documented in §7. The old diffusion syntax-valid figures (56.8% MBPP / 10.4% HumanEval) and the old step-sweep claims are withdrawn pilot artifacts.
+- These benchmark numbers were regenerated with the strict evaluator after the HumanEval reference-indentation, leakage-refresh, and diffusion-padding fixes documented in §8. The old diffusion syntax-valid figures (56.8% MBPP / 10.4% HumanEval) and the old step-sweep claims are withdrawn pilot artifacts.
 
-See [`results/summary.md`](results/summary.md) for the full tables, sweep, figures, and failure-type breakdowns. That file is regenerated from artifacts by `python -m ncm_codegen.cli report` — the summary file is the source of truth. All **51 tests pass** (`pytest`).
+See [`results/summary.md`](results/summary.md) for the full tables, sweep, figures, and failure-type breakdowns. That file is regenerated from artifacts by `python -m ncm_codegen.cli report` — the summary file is the source of truth. Stage 2 overfit results are in [`results/overfit50/summary.md`](results/overfit50/summary.md). All **61 tests pass** (`pytest`).
 
-## 7. Manual inspection and result verification
+## 8. Manual inspection and result verification
 
 You can inspect the trained NCM checkpoint and independently verify the reported predictions without trusting the saved metrics:
 

@@ -50,7 +50,7 @@ TRAIN_CFG = "train"
 # ---------------------------------------------------------------------------
 
 def tokenizer_dir(cfg: dict[str, Any]) -> Path:
-    return paths(cfg)["artifacts"] / "tokenizer"
+    return paths(cfg)["tokenizer"]
 
 
 def load_project_tokenizer(cfg: dict[str, Any]) -> CodeTokenizer:
@@ -623,12 +623,26 @@ def _validate_diffusion(model: MaskedDiffusionLM, val: dict[str, torch.Tensor], 
     model.eval()
     loss_m = AverageMeter()
     acc_m = AverageMeter()
+    len_loss_m = AverageMeter()
+    len_acc_m = AverageMeter()
     n = val["target_ids"].shape[0]
     for start, end in _val_batches(n, batch_size, max_batches):
         out = model.mdlm_loss(val["prompt_ids"][start:end], val["target_ids"][start:end])
         loss_m.update(float(out["loss"].item()), n=end - start)
         acc_m.update(out["mask_acc"], n=end - start)
-    return {"val_mdlm_loss": loss_m.avg, "val_mask_acc": acc_m.avg, "val_examples": min(n, max_batches * batch_size)}
+        if getattr(model, "use_length_head", False):
+            lout = model.length_loss(val["prompt_ids"][start:end], val["target_ids"][start:end])
+            len_loss_m.update(float(lout["loss"].item()), n=end - start)
+            len_acc_m.update(lout["length_acc"], n=end - start)
+    metrics: dict[str, Any] = {
+        "val_mdlm_loss": loss_m.avg,
+        "val_mask_acc": acc_m.avg,
+        "val_examples": min(n, max_batches * batch_size),
+    }
+    if getattr(model, "use_length_head", False):
+        metrics["val_length_loss"] = len_loss_m.avg
+        metrics["val_length_acc"] = len_acc_m.avg
+    return metrics
 
 
 def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str, Any]:
@@ -660,9 +674,10 @@ def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str,
     eval_every = int(get(cfg, "train.eval_every", 100))
     eval_batches = int(get(cfg, "train.eval_batches", 8))
     log_every = int(get(cfg, "train.log_every", 25))
-    distill_step_choices = [int(x) for x in get(cfg, "diffusion.distill_steps", [2, 4, 8])]
+    distill_step_choices = [int(x) for x in get(cfg, "diffusion.distill_steps", [1, 2, 4, 8])]
     if not distill_step_choices or min(distill_step_choices) < 1:
         distill_step_choices = [1]
+    length_weight = float(get(cfg, "diffusion.length_loss_weight", 1.0))
     gen = torch.Generator(device="cpu")
     gen.manual_seed(seed)
 
@@ -675,34 +690,52 @@ def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str,
     teacher_time = 0.0
     running = AverageMeter()
     running_acc = AverageMeter()
+    running_len = AverageMeter()
+    running_len_acc = AverageMeter()
     teacher.train()
     for step in range(1, teacher_steps + 1):
         idxs = _batch_indices(train_ds["target_ids"].shape[0], batch_size, gen).to(device)
-        out = teacher.mdlm_loss(train_ds["prompt_ids"][idxs], train_ds["target_ids"][idxs])
+        p_batch = train_ds["prompt_ids"][idxs]
+        t_batch = train_ds["target_ids"][idxs]
+        out = teacher.mdlm_loss(p_batch, t_batch)
         loss = out["loss"]
+        rec: dict[str, Any] = {
+            "step": step,
+            "stage": "teacher",
+            "total_step": step,
+            "mdlm_loss": float(out["loss"].item()),
+            "mask_acc": out["mask_acc"],
+            "mean_mask": out["mean_mask"],
+        }
+        if getattr(teacher, "use_length_head", False):
+            lout = teacher.length_loss(p_batch, t_batch)
+            loss = loss + length_weight * lout["loss"]
+            running_len.update(float(lout["loss"].item()))
+            running_len_acc.update(lout["length_acc"])
+            rec["length_loss"] = float(lout["loss"].item())
+            rec["length_acc"] = lout["length_acc"]
         t_spec.zero_grad()
         loss.backward()
         cur_lr = t_spec.step(grad_clip=grad_clip)
         running.update(float(loss.item()))
         running_acc.update(out["mask_acc"])
+        rec["loss"] = float(loss.item())
+        rec["lr"] = cur_lr
         if step % log_every == 0 or step == 1 or step == teacher_steps:
-            log(
-                f"[diffusion:teacher] step {step:5d}/{teacher_steps} loss={running.avg:.4f} mask_acc={running_acc.avg:.3f} "
-                f"mask_frac={out['mean_mask']:.3f} lr={cur_lr:.2e} elapsed={timer.elapsed:.1f}s"
+            len_msg = (
+                f" len_loss={running_len.avg:.4f} len_acc={running_len_acc.avg:.3f}"
+                if getattr(teacher, "use_length_head", False)
+                else ""
             )
-        rec: dict[str, Any] = {
-            "step": step,
-            "stage": "teacher",
-            "total_step": step,
-            "loss": float(loss.item()),
-            "lr": cur_lr,
-            "mask_acc": out["mask_acc"],
-            "mean_mask": out["mean_mask"],
-        }
+            log(
+                f"[diffusion:teacher] step {step:5d}/{teacher_steps} loss={running.avg:.4f} mask_acc={running_acc.avg:.3f}"
+                f"{len_msg} mask_frac={out['mean_mask']:.3f} lr={cur_lr:.2e} elapsed={timer.elapsed:.1f}s"
+            )
         if step % eval_every == 0 or step == teacher_steps:
             v = _validate_diffusion(teacher, val_ds, batch_size, eval_batches)
             rec.update(v)
-            log(f"[diffusion:teacher] val @ {step}: mdlm_loss={v['val_mdlm_loss']:.4f} mask_acc={v['val_mask_acc']:.3f}")
+            len_msg = f" len_acc={v['val_length_acc']:.3f}" if "val_length_acc" in v else ""
+            log(f"[diffusion:teacher] val @ {step}: mdlm_loss={v['val_mdlm_loss']:.4f} mask_acc={v['val_mask_acc']:.3f}{len_msg}")
             teacher.train()
         history.append(rec)
     teacher_time = timer.elapsed
@@ -723,7 +756,19 @@ def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str,
     # ---- Stage 2: progressive distillation ---------------------
     student = clone_teacher_to_student(teacher).to(device)
     log(f"[diffusion] student (distillation) steps={student_steps}/{total_steps} params={count_parameters(student):,}")
-    s_spec = OptimizerSpec(student.parameters(), lr=lr, weight_decay=weight_decay, total_steps=student_steps, warmup_frac=warmup_frac, min_lr_ratio=min_lr_ratio)
+    if getattr(student, "use_length_head", False):
+        # The prompt-only length head is already trained with the teacher and
+        # is not part of the denoising distillation objective; keep it frozen.
+        for p in student.length_head.parameters():
+            p.requires_grad_(False)
+    s_spec = OptimizerSpec(
+        [p for p in student.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=weight_decay,
+        total_steps=student_steps,
+        warmup_frac=warmup_frac,
+        min_lr_ratio=min_lr_ratio,
+    )
     teacher.eval()
     for p in teacher.parameters():
         p.requires_grad_(False)
