@@ -172,9 +172,29 @@ def test_benchmark_rows_have_expected_fields(tmp_path):
 
     res_mbpp = score_single(row, row["canonical_code"], timeout=10)
     assert res_mbpp["syntax_valid"] and res_mbpp["passed"], res_mbpp
-    he_code = hrow["official_prompt"] + hrow["raw"]["canonical_solution"]
-    res_he = score_single(hrow, he_code, timeout=10)
+    # Regression: the stored HumanEval reference body must keep its first-line
+    # indentation so it passes when appended to the official prompt.
+    assert hrow["canonical_code"].startswith("    "), repr(hrow["canonical_code"][:40])
+    res_he = score_single(hrow, hrow["canonical_code"], timeout=10)
     assert res_he["syntax_valid"] and res_he["passed"], res_he
+
+
+@pytest.mark.skipif(
+    not (PROJECT_ROOT / "data" / "processed" / "benchmarks" / "humaneval.jsonl").exists(),
+    reason="processed benchmarks not prepared",
+)
+def test_processed_reference_solutions_pass_harness():
+    from ncm_codegen.evaluate import score_single
+
+    he = read_jsonl(PROJECT_ROOT / "data" / "processed" / "benchmarks" / "humaneval.jsonl")
+    mbpp = read_jsonl(PROJECT_ROOT / "data" / "processed" / "benchmarks" / "mbpp.jsonl")
+    assert len(he) == 164
+    for row in he:
+        res = score_single(row, row["canonical_code"], timeout=10)
+        assert res["syntax_valid"] and res["passed"], (row["id"], res)
+    for row in mbpp[:25]:
+        res = score_single(row, row["canonical_code"], timeout=10)
+        assert res["syntax_valid"] and res["passed"], (row["id"], res)
 
 
 @pytest.mark.skipif(not (PROJECT_ROOT / "data" / "processed" / "train.jsonl").exists(), reason="processed data not prepared")

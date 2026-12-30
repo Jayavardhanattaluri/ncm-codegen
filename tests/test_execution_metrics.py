@@ -78,15 +78,23 @@ def test_build_program_humaneval_includes_official_imports_and_fallback():
 def test_score_single_pass_fail_syntax_and_fallback():
     row = mbpp_row()
     ok = score_single(row, "def add(a, b):\n    return a + b\n")
-    assert ok == {"syntax_valid": True, "passed": True, "fallback_used": False, "error": ""}
+    assert ok == {
+        "syntax_valid": True,
+        "parse_valid": True,
+        "junk": False,
+        "passed": True,
+        "fallback_used": False,
+        "error": "",
+    }
     bad = score_single(row, "def add(a, b):\n    return a - b\n")
     assert bad["syntax_valid"] and not bad["passed"] and "AssertionError" in bad["error"]
     syn = score_single(row, "def add(a, b)\n    return a + b\n")
-    assert syn["syntax_valid"] is False and syn["passed"] is False and syn["error"] == "SyntaxError"
+    assert syn["syntax_valid"] is False and syn["parse_valid"] is False and syn["junk"] is True
+    assert syn["passed"] is False and syn["error"] == "SyntaxError"
     fb = score_single(row, "    return a + b\n")
-    assert fb["passed"] and fb["fallback_used"] is True
+    assert fb["passed"] and fb["fallback_used"] is True and fb["syntax_valid"] and not fb["junk"]
     fenced = score_single(row, "```python\ndef add(a, b):\n    return a + b\n```\n")
-    assert fenced["passed"] and fenced["syntax_valid"]
+    assert fenced["passed"] and fenced["syntax_valid"] and not fenced["junk"]
     # HumanEval uses imports from the official prompt.
     he = humaneval_row(
         prompt="def first(xs: List[int]) -> int:\n    \"\"\"Return first element.\"\"\"\n",
@@ -96,6 +104,38 @@ def test_score_single_pass_fail_syntax_and_fallback():
     )
     res = score_single(he, "def first(xs: List[int]) -> int:\n    return xs[0]\n")
     assert res["passed"] and not res["fallback_used"]
+
+
+def test_junk_output_is_not_syntax_valid():
+    row = mbpp_row()
+    # The prompt already parses because it has a docstring; appending junk such
+    # as `def____` must NOT be counted as syntax-valid (the old artifact).
+    for junk_code in (
+        "def______________\n   \n   \n",
+        "",
+        "    \n",
+        "x = 1\n",
+        "def add(a, b):\n    \"\"\"only a docstring\"\"\"\n",
+        "def add(a, b):\n    pass\n",
+        "def add(a, b):\n    ...\n",
+    ):
+        res = score_single(row, junk_code)
+        assert res["parse_valid"] is True, (junk_code, res)
+        assert res["syntax_valid"] is False and res["junk"] is True, (junk_code, res)
+        assert res["passed"] is False and res["error"] == "JunkOutput", (junk_code, res)
+    # A real body (standalone or indented continuation) remains valid.
+    for good_code in (
+        "def add(a, b):\n    return a + b\n",
+        "    return a + b\n",
+        "def add(a, b):\n    \"\"\"doc\"\"\"\n    return a + b\n",
+    ):
+        res = score_single(row, good_code)
+        assert res["syntax_valid"] and res["parse_valid"] and not res["junk"], (good_code, res)
+    # Duplicate parameter names pass ast.parse but fail compile, so the program
+    # cannot run and must be counted as a syntax error, not valid Python.
+    dup = score_single(row, "def add(a, a):\n    return a\n")
+    assert dup["syntax_valid"] is False and dup["parse_valid"] is False and dup["junk"] is True
+    assert not dup["passed"] and dup["error"] == "SyntaxError"
 
 
 def test_timeout_and_missing_tests():
@@ -133,7 +173,9 @@ def test_evaluate_predictions_and_aggregate():
     agg = aggregate_results(res)
     assert agg["examples"] == 3
     assert abs(agg["pass@1"] - 1 / 3) < 1e-9
+    assert abs(agg["parse_rate"] - 2 / 3) < 1e-9
     assert abs(agg["syntax_valid_rate"] - 2 / 3) < 1e-9
+    assert abs(agg["junk_share"] - 1 / 3) < 1e-9
     assert abs(agg["steps_per_answer"] - (4 + 8 + 8) / 3) < 1e-9
     assert abs(agg["seconds_per_answer"] - (0.5 + 1.5 + 1.0) / 3) < 1e-9
     assert agg["failures_by_type"]["AssertionError"] == 1

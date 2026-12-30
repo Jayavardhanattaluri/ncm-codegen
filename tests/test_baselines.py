@@ -14,6 +14,7 @@ from ncm_codegen.baselines import (
     ar_config_from_cfg,
     load_model_checkpoint,
 )
+from ncm_codegen.generation import cut_at_eos
 
 
 def make_ar(vocab=64, P=6, L=6, seed=0, **overrides):
@@ -120,6 +121,42 @@ def test_diffusion_prompt_padding_is_masked():
         modified[0, 0] = 17
     logits3 = model.forward_with_prompt(prompt, modified)
     assert not torch.allclose(logits1[:, 2:], logits3[:, 2:], atol=1e-5)
+
+
+def test_cut_at_eos_keeps_eos_out_of_decoded_output():
+    assert cut_at_eos([5, 6, 0, 7, 8], 0) == [5, 6]
+    assert cut_at_eos([5, 6, 7], 0) == [5, 6, 7]
+    assert cut_at_eos([0, 5, 6], 0) == []
+
+
+def test_diffusion_target_padding_is_masked():
+    model = make_diffusion(vocab=64, P=6, L=8, seed=0, context_length=24)
+    model.eval()
+    prompt = torch.tensor([[5, 6, 7, 1, 1, 1]])
+    target = torch.tensor([[8, 9, 1, 1, 1, 1, 1, 1]])
+    with torch.no_grad():
+        logits1 = model.forward_with_prompt(prompt, target)
+        model.wte.weight[1] += 5.0
+        logits2 = model.forward_with_prompt(prompt, target)
+    # Valid target positions cannot see padded target keys or padded prompt keys.
+    assert (logits1[:, :2] - logits2[:, :2]).abs().max().item() < 1e-4
+
+
+def test_mdlm_loss_ignores_padding():
+    model = make_diffusion(vocab=64, P=4, L=8, seed=0, context_length=32)
+    model.train()
+    prompt = torch.tensor([[5, 6, 7, 8]])
+    valid = [9, 10, 11, 12, 0]  # includes EOS (id 0), which remains a real target
+    target_short = torch.tensor([valid + [1, 1, 1]])
+    target_long = torch.tensor([valid + [1, 1, 1, 1, 1, 1, 1]])
+    torch.manual_seed(123)
+    out_short = model.mdlm_loss(prompt, target_short)
+    torch.manual_seed(123)
+    out_long = model.mdlm_loss(prompt, target_long)
+    assert torch.allclose(out_short["loss"], out_long["loss"], atol=1e-5)
+    assert abs(out_short["mean_mask"] - out_long["mean_mask"]) < 1e-6
+    assert out_short["loss"].requires_grad
+    out_short["loss"].backward()
 
 
 def test_mdlm_loss_and_grad():

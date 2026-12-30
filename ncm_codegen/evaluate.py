@@ -60,11 +60,21 @@ def strip_code_fences(code: str) -> str:
 
 
 def is_syntax_valid(code: str) -> bool:
+    # `compile` performs the full syntax check (e.g. duplicate argument names
+    # are rejected by compile but accepted by the AST parser alone).
     try:
-        ast.parse(code)
+        compile(code, "<candidate>", "exec")
         return True
     except (SyntaxError, ValueError, MemoryError):
         return False
+
+
+def _is_docstring_or_placeholder(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Pass):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+        return isinstance(stmt.value.value, str) or stmt.value.value is Ellipsis
+    return False
 
 
 def _defines_function(code: str, name: str) -> bool:
@@ -75,6 +85,18 @@ def _defines_function(code: str, name: str) -> bool:
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
             return True
+    return False
+
+
+def _defines_function_with_body(code: str, name: str) -> bool:
+    """True iff `code` defines requested function with a non-placeholder body."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return any(not _is_docstring_or_placeholder(stmt) for stmt in node.body)
     return False
 
 
@@ -168,21 +190,26 @@ def run_program(program: str, timeout: float = 5.0, cwd: str | None = None) -> t
 # ---------------------------------------------------------------------------
 
 def score_single(row: dict[str, Any], generated: str, timeout: float = 5.0, cwd: str | None = None) -> dict[str, Any]:
-    """Score one completion: syntax validity and unit-test pass.
+    """Score one completion: parse validity, real-function validity, and unit tests.
 
-    Syntax validity is judged on the code in its execution context: standalone
-    if it defines the entry point, otherwise `prompt + completion` (the same
-    fallback used for execution).  This allows body-only completions to be
-    judged fairly while malformed programs still count as syntax-invalid.
+    `parse_valid` says the completion parses in its execution context (standalone
+    or as a prompt continuation).  `syntax_valid` is strict: the program must
+    parse AND define the requested entry point with a real body (not only a
+    docstring/`pass`/`...`).  Outputs failing the strict check are `junk`.
     """
     code = strip_code_fences(generated)
     program, fallback = build_program(row, code)
+    base = {"syntax_valid": False, "parse_valid": False, "junk": True, "passed": False, "fallback_used": bool(fallback)}
     if not is_syntax_valid(program):
-        return {"syntax_valid": False, "passed": False, "fallback_used": bool(fallback), "error": "SyntaxError"}
+        return {**base, "error": "SyntaxError"}
+    entry = row.get("entry_point", "solution")
+    if not _defines_function_with_body(program, entry):
+        return {**base, "parse_valid": True, "error": "JunkOutput"}
+    base.update({"syntax_valid": True, "parse_valid": True, "junk": False})
     if not (row.get("tests") or "").strip():
-        return {"syntax_valid": True, "passed": False, "fallback_used": bool(fallback), "error": "no_tests"}
+        return {**base, "error": "no_tests"}
     passed, err = run_program(program, timeout=timeout, cwd=cwd)
-    return {"syntax_valid": True, "passed": bool(passed), "fallback_used": bool(fallback), "error": err}
+    return {**base, "passed": bool(passed), "error": err}
 
 
 def _error_bucket(error: str) -> str:
@@ -193,6 +220,8 @@ def _error_bucket(error: str) -> str:
         return "timeout"
     if e == "SyntaxError":
         return "syntax_error"
+    if e == "JunkOutput":
+        return "junk"
     if e == "no_tests":
         return "no_tests"
     # e.g. "AssertionError" or "AssertionError: ..."
@@ -225,6 +254,8 @@ def evaluate_predictions(
                 "id": row.get("id", f"task/{i}"),
                 "source": row.get("source", ""),
                 "syntax_valid": sc["syntax_valid"],
+                "parse_valid": sc["parse_valid"],
+                "junk": sc["junk"],
                 "passed": sc["passed"],
                 "fallback_used": sc["fallback_used"],
                 "error": sc["error"],
@@ -253,6 +284,8 @@ def aggregate_results(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
         return {"examples": 0}
     passed = sum(1 for r in results if r["passed"])
     syntax = sum(1 for r in results if r["syntax_valid"])
+    parsed = sum(1 for r in results if r.get("parse_valid", r["syntax_valid"]))
+    junk = sum(1 for r in results if r.get("junk", not r["syntax_valid"]))
     fallback = sum(1 for r in results if r["fallback_used"])
     empty = sum(1 for r in results if not str(r.get("code", "")).strip())
     steps = [float(r["nfe"]) for r in results]
@@ -262,8 +295,12 @@ def aggregate_results(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "examples": n,
         "pass@1": passed / n,
         "passed": passed,
+        "parse_rate": parsed / n,
+        "parse_valid": parsed,
         "syntax_valid_rate": syntax / n,
         "syntax_valid": syntax,
+        "junk_share": junk / n,
+        "junk": junk,
         "steps_per_answer": sum(steps) / n,
         "seconds_per_answer": sum(secs) / n,
         "nfe_max": max(steps),
@@ -278,7 +315,13 @@ def summarize_by_source(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
     for src in sorted({r.get("source", "") for r in results}):
         sub = [r for r in results if r.get("source", "") == src]
         agg = aggregate_results(sub)
-        out[src] = {"examples": agg["examples"], "pass@1": agg["pass@1"], "syntax_valid_rate": agg["syntax_valid_rate"]}
+        out[src] = {
+            "examples": agg["examples"],
+            "pass@1": agg["pass@1"],
+            "parse_rate": agg["parse_rate"],
+            "syntax_valid_rate": agg["syntax_valid_rate"],
+            "junk_share": agg["junk_share"],
+        }
     return out
 
 
@@ -540,6 +583,8 @@ def _write_generation_jsonl(path: Path, rows: Sequence[dict[str, Any]], gens: Se
                 "nfe": int(gen.get("nfe", res["nfe"])),
                 "seconds": float(gen.get("seconds", res["seconds"])),
                 "syntax_valid": bool(res["syntax_valid"]),
+                "parse_valid": bool(res.get("parse_valid", res["syntax_valid"])),
+                "junk": bool(res.get("junk", not res["syntax_valid"])),
                 "passed": bool(res["passed"]),
                 "fallback_used": bool(res["fallback_used"]),
                 "error": res["error"],
@@ -633,7 +678,8 @@ def run_evaluation(
             save_json(metrics_dir / f"{kind}_{bench}.json", agg)
             summary["benchmarks"][f"{kind}_{bench}"] = agg
             log(
-                f"[eval:{kind}:{bench}] pass@1={agg['pass@1']:.4f} syntax_valid={agg['syntax_valid_rate']:.4f} "
+                f"[eval:{kind}:{bench}] pass@1={agg['pass@1']:.4f} parse_rate={agg['parse_rate']:.4f} "
+                f"syntax_valid={agg['syntax_valid_rate']:.4f} junk={agg['junk_share']:.4f} "
                 f"steps={agg['steps_per_answer']:.2f} sec/ans={agg['seconds_per_answer']:.3f} "
                 f"latency_batch1_med={agg.get('latency_batch1_seconds_median', float('nan')):.3f}"
             )

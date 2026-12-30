@@ -8,12 +8,12 @@
     "files": 5000,
     "extracted": 8758,
     "duplicate": 207,
-    "leaked": 453,
-    "kept": 8098,
+    "leaked": 454,
+    "kept": 8097,
     "parse_fail": 784
   },
   "leak_reason_counts": {
-    "token_8gram": 446,
+    "token_8gram": 447,
     "long_line": 15
   },
   "examples_removed": [
@@ -46,6 +46,12 @@
       "function": "test_margulis_gabber_galil_graph",
       "reasons": "token_8gram",
       "code_preview": "def test_margulis_gabber_galil_graph():\n    try:\n        # Scipy is required for conversion to an adjacency matrix.\n        # We also use scipy for computing the eigenvalues,\n        # but this second use could be done using only numpy.\n   "
+    },
+    {
+      "path": "plugins/hg4idea/testData/bin/hgext/acl.py",
+      "function": "_usermatch",
+      "reasons": "token_8gram",
+      "code_preview": "def _usermatch(ui, user, usersorgroups):\n\n    if usersorgroups == '*':\n        return True\n\n    for ug in usersorgroups.replace(',', ' ').split():\n\n        if ug.startswith('!'):\n            # Test for excluded user or group. Format:\n      "
     },
     {
       "path": "lib/python2.7/site-packages/wheel/metadata.py",
@@ -160,12 +166,6 @@
       "function": "test_dmp_degree_list",
       "reasons": "token_8gram",
       "code_preview": "def test_dmp_degree_list():\n    assert dmp_degree_list([[[[ ]]]], 3) == (-1, -1, -1, -1)\n    assert dmp_degree_list([[[[1]]]], 3) == ( 0, 0, 0, 0)\n\n    assert dmp_degree_list(f_0, 2) == (2, 2, 2)\n    assert dmp_degree_list(f_1, 2) == (3, 3,"
-    },
-    {
-      "path": "sympy/polys/tests/test_densebasic.py",
-      "function": "test_dup_strip",
-      "reasons": "token_8gram",
-      "code_preview": "def test_dup_strip():\n    assert dup_strip([]) == []\n    assert dup_strip([0]) == []\n    assert dup_strip([0, 0, 0]) == []\n\n    assert dup_strip([1]) == [1]\n    assert dup_strip([0, 1]) == [1]\n    assert dup_strip([0, 0, 0, 1]) == [1]\n\n    "
     }
   ],
   "note": "A training function is removed if its token set shares any 8-gram, any normalized line of length >= 24, or its normalized code matches a benchmark solution/test/prompt fingerprint."

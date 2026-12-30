@@ -7,79 +7,79 @@
     "val_examples": 200,
     "val_exact_roundtrip": 1.0,
     "val_exact_roundtrip_count": 200,
-    "chars_per_token_val": 3.1133776202436563,
+    "chars_per_token_val": 3.1412625600698996,
     "special_tokens": 3
   },
   "codec": {
-    "val_examples": 130,
+    "val_examples": 124,
     "levels": [
       {
         "level": 0,
         "resolution": 6,
-        "unique_codes": 87,
+        "unique_codes": 85,
         "codebook_size": 512,
-        "utilization": 0.169921875,
-        "token_accuracy": 0.04829141950037597
+        "utilization": 0.166015625,
+        "token_accuracy": 0.05036038565945895
       },
       {
         "level": 1,
         "resolution": 12,
-        "unique_codes": 128,
+        "unique_codes": 133,
         "codebook_size": 512,
-        "utilization": 0.25,
-        "token_accuracy": 0.0828807753362854
+        "utilization": 0.259765625,
+        "token_accuracy": 0.08742862491809417
       },
       {
         "level": 2,
         "resolution": 24,
-        "unique_codes": 190,
+        "unique_codes": 194,
         "codebook_size": 512,
-        "utilization": 0.37109375,
-        "token_accuracy": 0.1237363188236277
+        "utilization": 0.37890625,
+        "token_accuracy": 0.12505850416549658
       },
       {
         "level": 3,
         "resolution": 48,
-        "unique_codes": 229,
+        "unique_codes": 231,
         "codebook_size": 512,
-        "utilization": 0.447265625,
-        "token_accuracy": 0.19650764474893476
+        "utilization": 0.451171875,
+        "token_accuracy": 0.19236169615276608
       },
       {
         "level": 4,
         "resolution": 72,
-        "unique_codes": 275,
+        "unique_codes": 281,
         "codebook_size": 512,
-        "utilization": 0.537109375,
-        "token_accuracy": 0.27061575737321414
+        "utilization": 0.548828125,
+        "token_accuracy": 0.26715342132359826
       },
       {
         "level": 5,
         "resolution": 96,
-        "unique_codes": 297,
+        "unique_codes": 300,
         "codebook_size": 512,
-        "utilization": 0.580078125,
-        "token_accuracy": 0.37989807001420334
+        "utilization": 0.5859375,
+        "token_accuracy": 0.38144715903772347
       },
       {
         "level": 6,
         "resolution": 144,
-        "unique_codes": 437,
+        "unique_codes": 439,
         "codebook_size": 512,
-        "utilization": 0.853515625,
-        "token_accuracy": 0.4681259921463781
+        "utilization": 0.857421875,
+        "token_accuracy": 0.47159037723485914
       },
       {
         "level": 7,
         "resolution": 192,
-        "unique_codes": 420,
+        "unique_codes": 422,
         "codebook_size": 512,
-        "utilization": 0.8203125,
-        "token_accuracy": 0.681761216475896
+        "utilization": 0.82421875,
+        "token_accuracy": 0.6804268463914631
       }
     ],
     "val_exact_match_full_level": 0.0,
-    "val_token_accuracy_full_level": 0.681761216475896,
+    "val_token_accuracy_full_level": 0.6804268463914631,
     "note": "token_accuracy ignores padding; final-level greedy decode is the codec reconstruction used by NCM sampling."
   }
 }

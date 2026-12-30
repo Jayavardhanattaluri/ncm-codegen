@@ -184,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("train-ar", parents=[common], help="Train autoregressive baseline")
     p.set_defaults(func=cmd_train_ar)
 
-    p = sub.add_parser("train-diffusion", parents=[common], help="Train MDLM teacher + DUO-style distilled student")
+    p = sub.add_parser("train-diffusion", parents=[common], help="Train MDLM teacher + distilled masked-diffusion student")
     p.set_defaults(func=cmd_train_diffusion)
 
     p = sub.add_parser("evaluate", parents=[common], help="Evaluate generators on MBPP/HumanEval (+ retry extension)")

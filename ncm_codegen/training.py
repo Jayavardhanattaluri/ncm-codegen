@@ -1,4 +1,4 @@
-"""Training loops for the VQ-VAE codec, NCM, AR, and DUO-style diffusion models.
+"""Training loops for the VQ-VAE codec, NCM, AR, and distilled masked-diffusion models.
 
 All generators share the same tokenized dataset, optimizer/swanup-cosine
 schedule, batch size, and total optimizer-step budget (see `train.steps` in
@@ -615,7 +615,7 @@ def train_ar(cfg: dict[str, Any], device_name: str = "auto") -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Diffusion baseline: MDLM teacher stage + DUO-style progressive distillation
+# Distilled masked diffusion: MDLM teacher stage + progressive distillation
 # ---------------------------------------------------------------------------
 
 @torch.no_grad()
@@ -720,7 +720,7 @@ def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str,
     )
     log(f"[diffusion:teacher] done in {teacher_time:.1f}s -> {teacher_path}")
 
-    # ---- Stage 2: DUO-style progressive distillation ---------------------
+    # ---- Stage 2: progressive distillation ---------------------
     student = clone_teacher_to_student(teacher).to(device)
     log(f"[diffusion] student (distillation) steps={student_steps}/{total_steps} params={count_parameters(student):,}")
     s_spec = OptimizerSpec(student.parameters(), lr=lr, weight_decay=weight_decay, total_steps=student_steps, warmup_frac=warmup_frac, min_lr_ratio=min_lr_ratio)
@@ -774,7 +774,7 @@ def train_diffusion(cfg: dict[str, Any], device_name: str = "auto") -> dict[str,
     student_meta.update(student_final_val)
     student_meta.update(
         {
-            "stage": "duo_student",
+            "stage": "distill_student",
             "teacher_fraction": teacher_frac,
             "teacher_steps": teacher_steps,
             "student_steps": student_steps,

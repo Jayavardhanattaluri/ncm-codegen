@@ -2,22 +2,28 @@
   "examples": 974,
   "pass@1": 0.0,
   "passed": 0,
-  "syntax_valid_rate": 0.5677618069815195,
-  "syntax_valid": 553,
+  "parse_rate": 0.02566735112936345,
+  "parse_valid": 25,
+  "syntax_valid_rate": 0.0,
+  "syntax_valid": 0,
+  "junk_share": 1.0,
+  "junk": 974,
   "steps_per_answer": 8.0,
-  "seconds_per_answer": 0.015343770842083196,
+  "seconds_per_answer": 0.0074132152991292855,
   "nfe_max": 8.0,
   "fallback_used_rate": 1.0,
   "empty_output_rate": 0.0,
   "failures_by_type": {
-    "NameError": 553,
-    "syntax_error": 421
+    "syntax_error": 949,
+    "junk": 25
   },
   "by_source": {
     "mbpp": {
       "examples": 974,
       "pass@1": 0.0,
-      "syntax_valid_rate": 0.5677618069815195
+      "parse_rate": 0.02566735112936345,
+      "syntax_valid_rate": 0.0,
+      "junk_share": 1.0
     }
   },
   "model": "diffusion",
@@ -27,10 +33,10 @@
   "diffusion_steps": 8,
   "latency_batch1": {
     "n": 8,
-    "mean_seconds": 0.05426211249141488,
-    "median_seconds": 0.05346444994211197,
-    "min_seconds": 0.05154670006595552,
-    "max_seconds": 0.06122889998368919
+    "mean_seconds": 0.034026074994471855,
+    "median_seconds": 0.03351049998309463,
+    "min_seconds": 0.03249020001385361,
+    "max_seconds": 0.036391499917954206
   },
-  "latency_batch1_seconds_median": 0.05346444994211197
+  "latency_batch1_seconds_median": 0.03351049998309463
 }

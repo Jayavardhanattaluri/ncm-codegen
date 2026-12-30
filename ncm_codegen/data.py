@@ -335,7 +335,10 @@ def load_humaneval(raw_dir: Path, force: bool = False) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
         official_prompt = (row.get("prompt") or "").strip() + "\n"
-        canonical = (row.get("canonical_solution") or "").strip()
+        # Preserve the leading indentation of the reference body: `.strip()`
+        # would dedent the first body line and make the canonical solution
+        # unparseable when appended to the official prompt.
+        canonical = (row.get("canonical_solution") or "").replace("\r\n", "\n").rstrip()
         entry = row.get("entry_point") or "solution"
         # Extract the full signature (including annotated parameters) from the
         # official prompt.  Do NOT split on the first colon: type annotations

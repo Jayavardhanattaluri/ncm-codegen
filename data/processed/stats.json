@@ -1,9 +1,9 @@
 {
   "files_fetched": 5000,
-  "candidates_after_filters": 8098,
+  "candidates_after_filters": 8097,
   "train": 4000,
   "val": 200,
-  "docstring_fraction_train": 0.4265,
+  "docstring_fraction_train": 0.44,
   "benchmarks": {
     "mbpp": 974,
     "humaneval": 164
@@ -12,8 +12,8 @@
     "files": 5000,
     "extracted": 8758,
     "duplicate": 207,
-    "leaked": 453,
-    "kept": 8098,
+    "leaked": 454,
+    "kept": 8097,
     "parse_fail": 784
   }
 }

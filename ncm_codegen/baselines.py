@@ -2,7 +2,7 @@
 
 * ARTransformer: a decoder-only causal LM with tied input/output embeddings.
 * MaskedDiffusionLM: a masked diffusion LM (MDLM-style) over the target code,
-  conditioned on a visible prompt prefix, with a DUO-style two-stage
+  conditioned on a visible prompt prefix, with a two-stage
   teacher -> few-step student distillation helper.
 
 Both use the same BPE vocabulary, prompt/target layout, and approximately the
@@ -202,7 +202,13 @@ class MaskedDiffusionLM(_Backbone):
         self.mask_id = int(mask_id)
         self.prompt_len = None  # set by callers via prompt_ids width
 
-    def _prefix_lm_mask(self, prompt_ids: torch.Tensor, target_len: int, dtype: torch.dtype) -> torch.Tensor:
+    def _prefix_lm_mask(
+        self,
+        prompt_ids: torch.Tensor,
+        target_len: int,
+        dtype: torch.dtype,
+        target_input_ids: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         B, P = prompt_ids.shape
         T = P + target_len
         allowed = torch.zeros((T, T), dtype=torch.bool, device=prompt_ids.device)
@@ -210,10 +216,14 @@ class MaskedDiffusionLM(_Backbone):
         allowed[P:, :P] = True
         allowed[P:, P:] = True
         allow = allowed.unsqueeze(0).expand(B, T, T).clone()
-        pm = prompt_ids != self.pad_id
-        pm = pm.clone()
+        pm = (prompt_ids != self.pad_id).clone()
         pm[:, 0] = True
         allow[:, :, :P] &= pm[:, None, :]
+        if target_input_ids is not None:
+            # Target padding keys are invisible too, so padded positions cannot
+            # affect logits (and therefore cannot affect the padding-free loss).
+            tm = target_input_ids != self.pad_id
+            allow[:, :, P:] &= tm[:, None, :]
         mask = torch.zeros((B, 1, T, T), dtype=dtype, device=prompt_ids.device)
         mask.masked_fill_(~allow[:, None, :, :], float("-inf"))
         return mask
@@ -223,7 +233,7 @@ class MaskedDiffusionLM(_Backbone):
         P = prompt_ids.shape[1]
         input_ids = torch.cat([prompt_ids, target_ids], dim=1)
         x = self.embed(input_ids)
-        mask = self._prefix_lm_mask(prompt_ids, target_ids.shape[1], x.dtype)
+        mask = self._prefix_lm_mask(prompt_ids, target_ids.shape[1], x.dtype, target_input_ids=target_ids)
         for blk in self.blocks:
             x = blk(x, attn_mask=mask)
         x = self.ln_f(x)
@@ -235,26 +245,36 @@ class MaskedDiffusionLM(_Backbone):
     ) -> dict[str, Any]:
         B, L = target_ids.shape
         device = target_ids.device
+        # Padding is not a prediction target: only real tokens (including EOS)
+        # are masked, scored, and counted in the accuracy.  This mirrors the
+        # padding-ignoring losses used by AR and the codec.
+        valid = target_ids != int(self.pad_id)
+        has_valid = valid.any(dim=1)
         t = torch.rand(B, device=device) * (1.0 - min_t) + min_t  # [B]
-        mask = torch.rand((B, L), device=device) < t[:, None]
-        # Ensure at least one masked position per example.
-        empty = ~mask.any(dim=1)
+        mask = (torch.rand((B, L), device=device) < t[:, None]) & valid
+        # Ensure at least one real (valid) position is masked per example.
+        empty = ~mask.any(dim=1) & has_valid
         if bool(empty.any()):
-            idx = torch.randint(0, L, (int(empty.sum().item()),), device=device)
-            mask[empty, idx] = True
+            rand_scores = torch.rand((B, L), device=device).masked_fill(~valid, -1.0)
+            idx = rand_scores.argmax(dim=1)
+            mask[empty, idx[empty]] = True
         noisy = torch.where(mask, torch.full_like(target_ids, self.mask_id), target_ids)
         logits = self.forward_with_prompt(prompt_ids, noisy)
         V = logits.shape[-1]
         ce = F.cross_entropy(
-            logits.reshape(-1, V).float(), target_ids.reshape(-1), reduction="none"
+            logits.reshape(-1, V).float(),
+            target_ids.reshape(-1),
+            reduction="none",
+            ignore_index=int(self.pad_id),
         ).view(B, L)
         denom = mask.sum(dim=1).clamp(min=1).float()
         per_ex = (ce * mask.float()).sum(dim=1) / denom
-        loss = (per_ex / t).mean()
+        row_weight = has_valid.float()
+        loss = (per_ex / t * row_weight).sum() / row_weight.sum().clamp(min=1.0)
         with torch.no_grad():
             pred = logits.argmax(-1)
             acc = float(((pred == target_ids) & mask).sum().item() / max(1, int(mask.sum().item())))
-            mean_mask = float(mask.float().mean().item())
+            mean_mask = float(mask.float().sum().item() / max(1, int(valid.sum().item())))
         return {"loss": loss, "mask_acc": acc, "mean_mask": mean_mask}
 
     # ---- sampling ---------------------------------------------------------
@@ -338,7 +358,7 @@ class MaskedDiffusionLM(_Backbone):
         finally:
             self.train(was_training)
 
-    # ---- DUO-style distillation ------------------------------------------
+    # ---- Distilled masked-diffusion training ------------------------------------------
     def distill_loss(
         self,
         teacher: "MaskedDiffusionLM",
@@ -356,14 +376,20 @@ class MaskedDiffusionLM(_Backbone):
         masked input.
         """
         B, L = target_ids.shape
+        valid = target_ids != int(self.pad_id)
         x_inter = teacher.sample_intermediate(prompt_ids, steps=steps, target_len=L)
         with torch.no_grad():
             teacher_logits = teacher.forward_with_prompt(prompt_ids, x_inter)
             teacher_probs = F.softmax(teacher_logits.float() / temperature, dim=-1)
         student_logits = self.forward_with_prompt(prompt_ids, x_inter)
-        remain = x_inter == self.mask_id
-        if int(remain.sum().item()) == 0:
-            # Degenerate batch: fall back to mismatching all-ones so we still train.
+        # Padding positions are not distilled either; only real target tokens
+        # (including EOS) contribute to the distillation loss.
+        remain = (x_inter == self.mask_id) & valid
+        if not bool(remain.any()):
+            # Degenerate batch (teacher unmasked every valid position): fall
+            # back to the valid positions so the student still gets a signal.
+            remain = valid
+        if not bool(remain.any()):
             remain = torch.ones_like(remain)
         log_p = F.log_softmax(student_logits.float() / temperature, dim=-1)
         kl = (teacher_probs * (teacher_probs.clamp_min(1e-9).log() - log_p)).sum(dim=-1)
@@ -372,7 +398,7 @@ class MaskedDiffusionLM(_Backbone):
             pred = student_logits.argmax(-1)
             tpred = teacher_logits.argmax(-1)
             agree = float(((pred == tpred) & remain).sum().item() / max(1, int(remain.sum().item())))
-            rem_frac = float(remain.float().mean().item())
+            rem_frac = float(remain.float().sum().item() / max(1, int(valid.sum().item())))
         return {"loss": loss, "agree_with_teacher": agree, "remaining_mask_frac": rem_frac}
 
     # ---- checkpoints ------------------------------------------------------

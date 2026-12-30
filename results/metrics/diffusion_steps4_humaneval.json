@@ -2,22 +2,28 @@
   "examples": 164,
   "pass@1": 0.0,
   "passed": 0,
-  "syntax_valid_rate": 0.10365853658536585,
-  "syntax_valid": 17,
+  "parse_rate": 0.024390243902439025,
+  "parse_valid": 4,
+  "syntax_valid_rate": 0.0,
+  "syntax_valid": 0,
+  "junk_share": 1.0,
+  "junk": 164,
   "steps_per_answer": 4.0,
-  "seconds_per_answer": 0.015363466463807016,
+  "seconds_per_answer": 0.0037933231726084357,
   "nfe_max": 4.0,
   "fallback_used_rate": 1.0,
   "empty_output_rate": 0.0,
   "failures_by_type": {
-    "syntax_error": 147,
-    "NameError": 17
+    "syntax_error": 160,
+    "junk": 4
   },
   "by_source": {
     "humaneval": {
       "examples": 164,
       "pass@1": 0.0,
-      "syntax_valid_rate": 0.10365853658536585
+      "parse_rate": 0.024390243902439025,
+      "syntax_valid_rate": 0.0,
+      "junk_share": 1.0
     }
   },
   "model": "diffusion",

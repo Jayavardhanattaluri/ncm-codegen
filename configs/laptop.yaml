@@ -1,6 +1,6 @@
 # Laptop configuration (RTX 2060 6 GB, ~2.6M-parameter generators, FP32).
 # Follows the abstract: 8-level multiscale residual VQ-VAE, matched NCM / AR /
-# DUO-style diffusion generators with the same data, size, and 1100 optimizer
+# distilled masked-diffusion generators with the same data, size, and 1100 optimizer
 # steps each, CodeParrot-clean training, MBPP + HumanEval evaluation.
 seed: 42
 

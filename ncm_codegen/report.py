@@ -16,7 +16,7 @@ from .utils import ensure_dir, load_json, log  # noqa: E402
 MODEL_LABELS = {
     "ncm": "NCM (ours)",
     "ar": "AR baseline",
-    "diffusion": "DUO-style diffusion (student)",
+    "diffusion": "Distilled masked diffusion (student)",
     "diffusion_teacher": "MDLM teacher (no distillation)",
     "teacher": "MDLM teacher (no distillation)",
 }
@@ -24,7 +24,7 @@ TRAIN_FILES = {
     "codec": ("codec_train.json", "VQ-VAE codec"),
     "ncm": ("ncm_train.json", "NCM"),
     "ar": ("ar_train.json", "AR"),
-    "diffusion": ("diffusion_train.json", "DUO-style diffusion"),
+    "diffusion": ("diffusion_train.json", "Distilled masked diffusion"),
 }
 BENCH_LABELS = {"mbpp": "MBPP", "humaneval": "HumanEval"}
 
@@ -131,9 +131,15 @@ def build_tables(inp: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Da
                 "mbpp_pass@1": mb.get("pass@1"),
                 "humaneval_pass@1": he.get("pass@1"),
                 "mean_pass@1": _mean_pass(md, kind),
+                "mbpp_parse_rate": mb.get("parse_rate"),
                 "mbpp_syntax_valid": mb.get("syntax_valid_rate"),
+                "humaneval_parse_rate": he.get("parse_rate"),
+                "mbpp_junk_share": mb.get("junk_share"),
+                "humaneval_junk_share": he.get("junk_share"),
                 "humaneval_syntax_valid": he.get("syntax_valid_rate"),
+                "mean_parse_rate": _mean_pass(md, kind, "parse_rate"),
                 "mean_syntax_valid": _mean_pass(md, kind, "syntax_valid_rate"),
+                "mean_junk_share": _mean_pass(md, kind, "junk_share"),
                 "mean_steps_per_answer": _mean_pass(md, kind, "steps_per_answer"),
                 "mean_seconds_per_answer": _mean_pass(md, kind, "seconds_per_answer"),
                 "mean_latency_batch1_median": _mean_pass(md, kind, "latency_batch1_seconds_median"),
@@ -171,7 +177,9 @@ def build_tables(inp: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Da
                     "benchmark": bench,
                     "diffusion_steps": st,
                     "pass@1": obj.get("pass@1"),
+                    "parse_rate": obj.get("parse_rate"),
                     "syntax_valid_rate": obj.get("syntax_valid_rate"),
+                    "junk_share": obj.get("junk_share"),
                     "seconds_per_answer": obj.get("seconds_per_answer"),
                 }
             )
@@ -212,7 +220,7 @@ def make_plots(inp: dict[str, Any], out_dir: Path) -> list[str]:
     # 1) Training curves
     if hist:
         fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-        for key, label in (("codec", "VQ-VAE codec"), ("ncm", "NCM"), ("ar", "AR"), ("diffusion", "DUO diffusion")):
+        for key, label in (("codec", "VQ-VAE codec"), ("ncm", "NCM"), ("ar", "AR"), ("diffusion", "Distilled diffusion")):
             h = hist.get(key)
             if not h:
                 continue
@@ -235,7 +243,7 @@ def make_plots(inp: dict[str, Any], out_dir: Path) -> list[str]:
             elif key == "diffusion":
                 pts = [(r["total_step"], r["val_mdlm_loss"]) for r in h if "val_mdlm_loss" in r]
                 if pts:
-                    ax.plot(*zip(*pts), marker="o", ms=3, label="DUO val MDLM loss")
+                    ax.plot(*zip(*pts), marker="o", ms=3, label="Distilled val MDLM loss")
         axes[0].set_title("Training loss (per optimizer step)")
         axes[0].set_xlabel("optimizer step")
         axes[0].set_ylabel("loss")
@@ -376,6 +384,9 @@ def generate_report(cfg: dict[str, Any]) -> dict[str, Any]:
     lines.append("# NCM for Python Code Generation - Results Summary\n")
     cfg_name = Path(cfg.get("_config_path", "config")).name
     lines.append(f"Config: `{cfg_name}`. All numbers below are generated automatically by `python -m ncm_codegen.cli report` from the JSON/CSV artifacts in `results/metrics/`.\n")
+    lines.append(
+        "> **PILOT RUN - NOT A RESEARCH RESULT.** The saved diffusion checkpoints were trained with a padding-inclusive MDLM loss, so their outputs are dominated by junk; older diffusion syntax-valid and step-sweep numbers were an evaluator artifact and have been withdrawn. `syntax-valid` below is strict: the program must compile and define the requested entry point with a real body. `junk share` is the fraction failing that check; `parse rate` is the fraction that merely compiles in execution context.\n"
+    )
 
     lines.append("## 1. Data, tokenizer, and codec\n")
     st = inp.get("stats", {})
@@ -463,8 +474,12 @@ def generate_report(cfg: dict[str, Any]) -> dict[str, Any]:
     if "diffusion" in inp["training"]:
         t = inp["training"]["diffusion"]
         lines.append(
-            f"- DUO-style baseline: MDLM teacher for {t.get('teacher_steps')} steps ({t.get('teacher_fraction', 0):.0%} of budget), "
+            f"- Distilled masked-diffusion baseline: MDLM teacher for {t.get('teacher_steps')} steps ({t.get('teacher_fraction', 0):.0%} of budget), "
             f"then progressive-distillation student for {t.get('student_steps')} steps; distillation sampled steps from {t.get('distill_steps')}.\n"
+        )
+        lines.append(
+            "- **Pilot note:** the saved diffusion checkpoints and training logs predate the padding-loss fix; "
+            "their logged `val_mask_acc` included padded positions and is not a cleaned-objective metric.\n"
         )
     lines.append("")
 
@@ -480,14 +495,16 @@ def generate_report(cfg: dict[str, Any]) -> dict[str, Any]:
                     _fmt(r["mbpp_pass@1"]),
                     _fmt(r["humaneval_pass@1"]),
                     _fmt(r["mean_pass@1"]),
+                    _fmt(r["mean_parse_rate"]),
                     _fmt(r["mean_syntax_valid"]),
+                    _fmt(r["mean_junk_share"]),
                     _fmt(r["mean_steps_per_answer"], 2),
                     _fmt(r["mean_seconds_per_answer"]),
                     _fmt(r["mean_latency_batch1_median"]),
                 ]
             )
         lines.append(_md_table(
-            ["model", "params", "train s", "MBPP pass@1", "HumanEval pass@1", "Mean pass@1", "Mean syntax-valid", "Mean steps/answer", "Mean sec/answer (batched)", "Batch-1 median sec"],
+            ["model", "params", "train s", "MBPP pass@1", "HumanEval pass@1", "Mean pass@1", "Mean parse rate", "Mean syntax-valid (strict)", "Mean junk share", "Mean steps/answer", "Mean sec/answer (batched)", "Batch-1 median sec"],
             rows,
         ))
         lines.append("")
@@ -504,7 +521,9 @@ def generate_report(cfg: dict[str, Any]) -> dict[str, Any]:
                         bench,
                         r.get("examples"),
                         _fmt(r.get("pass@1")),
+                        _fmt(r.get("parse_rate")),
                         _fmt(r.get("syntax_valid_rate")),
+                        _fmt(r.get("junk_share")),
                         _fmt(r.get("fallback_used_rate")),
                         _fmt(r.get("empty_output_rate")),
                         _fmt(r.get("steps_per_answer"), 2),
@@ -513,15 +532,15 @@ def generate_report(cfg: dict[str, Any]) -> dict[str, Any]:
                         ", ".join(f"{k}:{v}" for k, v in list((r.get("failures_by_type") or {}).items())[:4]) or "-",
                     ]
                 )
-        lines.append(_md_table(["model", "benchmark", "n", "pass@1", "syntax-valid", "fallback", "empty", "steps/ans", "sec/ans", "batch-1 median s", "top failure types"], det))
+        lines.append(_md_table(["model", "benchmark", "n", "pass@1", "parse rate", "syntax-valid (strict)", "junk share", "fallback", "empty", "steps/ans", "sec/ans", "batch-1 median s", "top failure types"], det))
         lines.append("")
     else:
         lines.append("_No evaluation results yet._\n")
 
     if len(sweep_df):
-        lines.append("### Diffusion step sweep (DUO student)\n")
-        rows = [[r["benchmark"], int(r["diffusion_steps"]), _fmt(r["pass@1"]), _fmt(r["syntax_valid_rate"]), _fmt(r["seconds_per_answer"])] for r in sweep_df.to_dict("records")]
-        lines.append(_md_table(["benchmark", "steps", "pass@1", "syntax-valid", "sec/answer"], rows))
+        lines.append("### Diffusion step sweep (distilled student; pilot data, withdrawn from claims)\n")
+        rows = [[r["benchmark"], int(r["diffusion_steps"]), _fmt(r["pass@1"]), _fmt(r.get("parse_rate")), _fmt(r["syntax_valid_rate"]), _fmt(r.get("junk_share")), _fmt(r["seconds_per_answer"])] for r in sweep_df.to_dict("records")]
+        lines.append(_md_table(["benchmark", "steps", "pass@1", "parse rate", "syntax-valid (strict)", "junk share", "sec/answer"], rows))
         lines.append("")
 
     lines.append("## 4. Test-failure retry extension (oracle verifier)\n")

@@ -2,7 +2,7 @@
 
 Implements the minor-project plan "Next-Concept Modeling for Fast Python Code
 Generation" (BVRIT CSBS, Batch 11): a multiscale residual VQ-VAE tokenizer,
-an NCM transformer, matched AR and DUO-style diffusion baselines, leakage-safe
+an NCM transformer, matched AR and distilled masked-diffusion baselines, leakage-safe
 data preparation, and MBPP/HumanEval evaluation.
 """
 
