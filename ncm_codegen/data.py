@@ -337,13 +337,22 @@ def load_humaneval(raw_dir: Path, force: bool = False) -> list[dict[str, Any]]:
         official_prompt = (row.get("prompt") or "").strip() + "\n"
         canonical = (row.get("canonical_solution") or "").strip()
         entry = row.get("entry_point") or "solution"
-        # Extract a readable signature line from the official prompt.
+        # Extract the full signature (including annotated parameters) from the
+        # official prompt.  Do NOT split on the first colon: type annotations
+        # such as `numbers: List[float]` contain colons before the header colon.
         sig = f"{entry}()"
-        for line in official_prompt.splitlines():
-            s = line.strip()
-            if s.startswith("def "):
-                sig = s[4:].split(":", 1)[0].strip()
-                break
+        try:
+            prompt_tree = ast.parse(official_prompt)
+            for node in prompt_tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == entry:
+                    sig = _signature_of(node)  # type: ignore[arg-type]
+                    break
+        except SyntaxError:
+            for line in official_prompt.splitlines():
+                s = line.strip()
+                if s.startswith("def "):
+                    sig = s[4:].rsplit(":", 1)[0].strip()
+                    break
         # Keep official imports/annotations available to the executor, but the
         # model prompt is the same signature+docstring format used in training.
         doc_match = re.search(r'"""(.*?)"""', official_prompt, flags=re.S)

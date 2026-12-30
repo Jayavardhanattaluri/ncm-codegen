@@ -188,13 +188,61 @@ Full output from the RTX 2060 laptop run (`configs/laptop.yaml`; 5,000 CodeParro
 
 | model | MBPP syntax-valid | HumanEval syntax-valid | Mean steps/answer | Mean sec/answer (batch 8) | Batch-1 median | Train time |
 | --- | --- | --- | --- | --- | --- | --- |
-| NCM (ours) | 0.0% | 0.0% | 8.0 | 0.008 s | 0.065 s | 1,283 s |
-| AR baseline | 33.1% | 15.2% | 140.3 | 0.087 s | 0.650 s | 92.5 s |
-| DUO diffusion (student) | 56.8% | 11.0% | 8.0 | 0.009 s | 0.044 s | 151.4 s |
-| MDLM teacher | 54.3% | 11.0% | 8.0 | 0.008 s | 0.046 s | 52.0 s |
+| NCM (ours) | 0.0% | 0.0% | 8.0 | 0.009 s | 0.059 s | 1,283 s |
+| AR baseline | 33.1% | 17.7% | 141.0 | 0.128 s | 0.926 s | 92.5 s |
+| DUO diffusion (student) | 56.8% | 10.4% | 8.0 | 0.016 s | 0.052 s | 151.4 s |
+| MDLM teacher | 54.3% | 11.0% | 8.0 | 0.016 s | 0.053 s | 52.0 s |
 
 - **Unit-test pass@1 is 0.000 for every model on both benchmarks**, including the NCM retry extension (4 retries, 0 extra solves, 5.00 mean attempts, 40.0 cumulative steps/answer). At this minor-project scale and budget the models are not strong enough to solve MBPP/HumanEval tasks; the table therefore compares decoding steps, latency, syntax validity, and training cost rather than claiming task accuracy.
 - **NCM did not reach the “valid Python” milestone in this run:** the tokenizer round-trips 100% of validation code, but the 900-step codec reconstructs validation targets at only **68.18% greedy token accuracy / 0% exact match**, and NCM's mean validation level accuracy is **60.0%**. Compounding errors across 8 predicted levels and the frozen decoder produced malformed text on every benchmark example (syntax-valid 0%, 974/974 and 164/164 syntax errors). A larger codec/NCM budget or exact-reconstruction codec is required for NCM to emit runnable functions; this is the main negative result of the run.
-- AR needs ~122–158 tokens/answer; with a KV cache it is still ~10× slower per answer than the 8-step parallel methods. Diffusion syntax validity is non-monotonic in sampling steps (best MBPP syntax at 4 steps, 75.4%; 8-step student 56.8%; 16 steps 43.9% is out-of-distribution for the `{2,4,8}` distillation schedule).
+- AR needs ~123–160 tokens/answer; with a KV cache it is still ~8–14× slower per answer than the 8-step parallel methods. Diffusion syntax validity is non-monotonic in sampling steps (MBPP best at 4 steps, 75.4%; 8-step student 56.8%; 16 steps 43.9% is out-of-distribution for the `{2,4,8}` distillation schedule; HumanEval stays low throughout: 10.4% at 8 steps, 13.4% at 16 steps).
+- **HumanEval prompt fix:** these HumanEval numbers were regenerated after fixing a signature-extraction bug that had truncated annotated parameters (details in §7). AR HumanEval syntax validity moved from 15.2% to 17.7%; pass@1 remained 0.000 for all models.
 
 See [`results/summary.md`](results/summary.md) for the full tables, sweep, figures, and failure-type breakdowns. That file is regenerated from artifacts by `python -m ncm_codegen.cli report` — the summary file is the source of truth. All **46 tests pass** (`pytest` 33.9 s).
+
+## 7. Manual inspection and result verification
+
+You can inspect the trained NCM checkpoint and independently verify the reported predictions without trusting the saved metrics:
+
+```powershell
+# Inspect MBPP task 0 (id mbpp/1): re-score the saved generation and regenerate fresh from ncm.pt
+.venv\Scripts\python.exe scripts\inspect_ncm.py --benchmark mbpp --index 0
+
+# Inspect HumanEval task 0 (id humaneval/HumanEval/0)
+.venv\Scripts\python.exe scripts\inspect_ncm.py --benchmark humaneval --index 0
+
+# Only re-score the saved JSONL generation (no checkpoint loading / GPU needed)
+.venv\Scripts\python.exe scripts\inspect_ncm.py --benchmark mbpp --index 0 --no-generate
+
+# Pick a task by id
+.venv\Scripts\python.exe scripts\inspect_ncm.py --benchmark humaneval --task-id humaneval/HumanEval/0
+```
+
+The script prints the benchmark prompt, the saved NCM generation from `results/generations/ncm_<benchmark>.jsonl` re-scored live with the unit-test harness, and a fresh greedy generation from `artifacts/checkpoints/ncm.pt` (with NFE, syntax validity, pass/fail, and whether the fresh greedy output is byte-identical to the saved one). Since NCM uses deterministic greedy decoding, the fresh generation should match the saved record exactly.
+
+Other checks you can run directly:
+
+```powershell
+# Check checkpoint contents and training metadata
+@'
+import torch
+p = torch.load("artifacts/checkpoints/ncm.pt", map_location="cpu", weights_only=False)
+print(sorted(p.keys()), len(p["state_dict"]), "tensors")
+print(p["config"])
+print(p["extra"]["training"]["val_level_acc_mean"])
+'@ | .venv\Scripts\python.exe -
+
+# Recompute every metric/figure from saved generations (and confirm consistency)
+.venv\Scripts\python.exe -m ncm_codegen.cli report --config configs/laptop.yaml
+
+# Confirm HumanEval prompts have full annotated signatures
+@'
+import json, ast
+rows = [json.loads(l) for l in open("data/processed/benchmarks/humaneval.jsonl", encoding="utf-8")]
+print(rows[0]["signature"])
+for r in rows: ast.parse(r["prompt"] + "    pass\n")
+print(len(rows), "prompts parse")
+'@ | .venv\Scripts\python.exe -
+```
+
+> **Benchmark bug fixed during manual inspection:** an earlier version extracted the HumanEval signature with `split(":", 1)`, which truncated annotated parameters (e.g. `def has_close_elements(numbers: List[float], threshold: float) -> bool:` became `def has_close_elements(numbers:`). The loader now extracts the full signature via AST, `tests/test_data_leakage.py` has a regression check, and all HumanEval results in this repository were regenerated with the corrected prompts. MBPP prompts and all training artifacts were unaffected.

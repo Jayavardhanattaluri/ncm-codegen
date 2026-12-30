@@ -2,22 +2,22 @@
   "examples": 164,
   "pass@1": 0.0,
   "passed": 0,
-  "syntax_valid_rate": 0.10975609756097561,
-  "syntax_valid": 18,
+  "syntax_valid_rate": 0.10365853658536585,
+  "syntax_valid": 17,
   "steps_per_answer": 8.0,
-  "seconds_per_answer": 0.01001158414661271,
+  "seconds_per_answer": 0.017068353050002236,
   "nfe_max": 8.0,
   "fallback_used_rate": 1.0,
   "empty_output_rate": 0.0,
   "failures_by_type": {
-    "syntax_error": 146,
-    "NameError": 18
+    "syntax_error": 147,
+    "NameError": 17
   },
   "by_source": {
     "humaneval": {
       "examples": 164,
       "pass@1": 0.0,
-      "syntax_valid_rate": 0.10975609756097561
+      "syntax_valid_rate": 0.10365853658536585
     }
   },
   "model": "diffusion",
@@ -27,10 +27,10 @@
   "diffusion_steps": 8,
   "latency_batch1": {
     "n": 8,
-    "mean_seconds": 0.0374761374987429,
-    "median_seconds": 0.036851849989034235,
-    "min_seconds": 0.03478670003823936,
-    "max_seconds": 0.041926899924874306
+    "mean_seconds": 0.050648699994781055,
+    "median_seconds": 0.0498570500058122,
+    "min_seconds": 0.047751300036907196,
+    "max_seconds": 0.055525499978102744
   },
-  "latency_batch1_seconds_median": 0.036851849989034235
+  "latency_batch1_seconds_median": 0.0498570500058122
 }

@@ -5,7 +5,7 @@
   "syntax_valid_rate": 0.7535934291581109,
   "syntax_valid": 734,
   "steps_per_answer": 4.0,
-  "seconds_per_answer": 0.014666046099464779,
+  "seconds_per_answer": 0.012081736755639587,
   "nfe_max": 4.0,
   "fallback_used_rate": 1.0,
   "empty_output_rate": 0.0,

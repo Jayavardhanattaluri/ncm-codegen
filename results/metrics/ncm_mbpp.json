@@ -5,7 +5,7 @@
   "syntax_valid_rate": 0.0,
   "syntax_valid": 0,
   "steps_per_answer": 8.0,
-  "seconds_per_answer": 0.00705871591308619,
+  "seconds_per_answer": 0.009137427310260434,
   "nfe_max": 8.0,
   "fallback_used_rate": 1.0,
   "empty_output_rate": 0.0,
@@ -26,10 +26,10 @@
   "diffusion_steps": null,
   "latency_batch1": {
     "n": 8,
-    "mean_seconds": 0.06342113749997225,
-    "median_seconds": 0.06452724995324388,
-    "min_seconds": 0.05603169999085367,
-    "max_seconds": 0.06974659999832511
+    "mean_seconds": 0.059768974999315105,
+    "median_seconds": 0.060017599957063794,
+    "min_seconds": 0.05798209994100034,
+    "max_seconds": 0.06126280000898987
   },
-  "latency_batch1_seconds_median": 0.06452724995324388
+  "latency_batch1_seconds_median": 0.060017599957063794
 }

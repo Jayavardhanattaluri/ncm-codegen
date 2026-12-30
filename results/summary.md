@@ -45,40 +45,40 @@ Config: `laptop.yaml`. All numbers below are generated automatically by `python 
 
 | model | params | train s | MBPP pass@1 | HumanEval pass@1 | Mean pass@1 | Mean syntax-valid | Mean steps/answer | Mean sec/answer (batched) | Batch-1 median sec |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| NCM (ours) | 2,659,072 | 1,283.2 | 0.000 | 0.000 | 0.000 | 0.000 | 8.00 | 0.008 | 0.065 |
-| AR baseline | 2,627,712 | 92.49 | 0.000 | 0.000 | 0.000 | 0.242 | 140.3 | 0.087 | 0.650 |
-| DUO-style diffusion (student) | 2,627,712 | 151.4 | 0.000 | 0.000 | 0.000 | 0.339 | 8.00 | 0.009 | 0.044 |
-| MDLM teacher (no distillation) | 2,627,712 | 51.96 | 0.000 | 0.000 | 0.000 | 0.326 | 8.00 | 0.008 | 0.046 |
+| NCM (ours) | 2,659,072 | 1,283.2 | 0.000 | 0.000 | 0.000 | 0.000 | 8.00 | 0.009 | 0.059 |
+| AR baseline | 2,627,712 | 92.49 | 0.000 | 0.000 | 0.000 | 0.254 | 141.0 | 0.128 | 0.926 |
+| DUO-style diffusion (student) | 2,627,712 | 151.4 | 0.000 | 0.000 | 0.000 | 0.336 | 8.00 | 0.016 | 0.052 |
+| MDLM teacher (no distillation) | 2,627,712 | 51.96 | 0.000 | 0.000 | 0.000 | 0.326 | 8.00 | 0.016 | 0.053 |
 
 
 Per-benchmark details:
 
 | model | benchmark | n | pass@1 | syntax-valid | fallback | empty | steps/ans | sec/ans | batch-1 median s | top failure types |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| NCM (ours) | mbpp | 974 | 0.000 | 0.000 | 1.000 | 0.000 | 8.00 | 0.007 | 0.065 | syntax_error:974 |
-| NCM (ours) | humaneval | 164 | 0.000 | 0.000 | 1.000 | 0.000 | 8.00 | 0.009 | 0.065 | syntax_error:164 |
-| AR baseline | mbpp | 974 | 0.000 | 0.331 | 0.758 | 0.000 | 122.5 | 0.089 | 0.655 | syntax_error:652, NameError:208, AssertionError:97, TypeError:12 |
-| AR baseline | humaneval | 164 | 0.000 | 0.152 | 0.872 | 0.000 | 158.1 | 0.084 | 0.645 | syntax_error:139, AssertionError:19, NameError:6 |
-| DUO-style diffusion (student) | mbpp | 974 | 0.000 | 0.568 | 1.000 | 0.000 | 8.00 | 0.007 | 0.051 | NameError:553, syntax_error:421 |
-| DUO-style diffusion (student) | humaneval | 164 | 0.000 | 0.110 | 1.000 | 0.000 | 8.00 | 0.010 | 0.037 | syntax_error:146, NameError:18 |
-| MDLM teacher (no distillation) | mbpp | 974 | 0.000 | 0.543 | 1.000 | 0.000 | 8.00 | 0.007 | 0.050 | NameError:529, syntax_error:445 |
-| MDLM teacher (no distillation) | humaneval | 164 | 0.000 | 0.110 | 1.000 | 0.000 | 8.00 | 0.009 | 0.042 | syntax_error:146, NameError:18 |
+| NCM (ours) | mbpp | 974 | 0.000 | 0.000 | 1.000 | 0.000 | 8.00 | 0.009 | 0.060 | syntax_error:974 |
+| NCM (ours) | humaneval | 164 | 0.000 | 0.000 | 1.000 | 0.000 | 8.00 | 0.008 | 0.058 | syntax_error:164 |
+| AR baseline | mbpp | 974 | 0.000 | 0.331 | 0.758 | 0.000 | 122.5 | 0.128 | 0.939 | syntax_error:652, NameError:208, AssertionError:97, TypeError:12 |
+| AR baseline | humaneval | 164 | 0.000 | 0.177 | 0.848 | 0.000 | 159.5 | 0.127 | 0.912 | syntax_error:135, AssertionError:19, NameError:10 |
+| DUO-style diffusion (student) | mbpp | 974 | 0.000 | 0.568 | 1.000 | 0.000 | 8.00 | 0.015 | 0.053 | NameError:553, syntax_error:421 |
+| DUO-style diffusion (student) | humaneval | 164 | 0.000 | 0.104 | 1.000 | 0.000 | 8.00 | 0.017 | 0.050 | syntax_error:147, NameError:17 |
+| MDLM teacher (no distillation) | mbpp | 974 | 0.000 | 0.543 | 1.000 | 0.000 | 8.00 | 0.016 | 0.057 | NameError:529, syntax_error:445 |
+| MDLM teacher (no distillation) | humaneval | 164 | 0.000 | 0.110 | 1.000 | 0.000 | 8.00 | 0.016 | 0.048 | syntax_error:146, NameError:18 |
 
 
 ### Diffusion step sweep (DUO student)
 
 | benchmark | steps | pass@1 | syntax-valid | sec/answer |
 | --- | --- | --- | --- | --- |
-| mbpp | 1 | 0.000 | 0.000 | 0.001 |
-| mbpp | 2 | 0.000 | 0.619 | 0.006 |
-| mbpp | 4 | 0.000 | 0.754 | 0.015 |
-| mbpp | 8 | 0.000 | 0.568 | 0.007 |
-| mbpp | 16 | 0.000 | 0.439 | 0.022 |
-| humaneval | 1 | 0.000 | 0.024 | 0.001 |
-| humaneval | 2 | 0.000 | 0.091 | 0.002 |
-| humaneval | 4 | 0.000 | 0.104 | 0.004 |
-| humaneval | 8 | 0.000 | 0.110 | 0.010 |
-| humaneval | 16 | 0.000 | 0.134 | 0.015 |
+| mbpp | 1 | 0.000 | 0.000 | 0.002 |
+| mbpp | 2 | 0.000 | 0.619 | 0.004 |
+| mbpp | 4 | 0.000 | 0.754 | 0.012 |
+| mbpp | 8 | 0.000 | 0.568 | 0.015 |
+| mbpp | 16 | 0.000 | 0.439 | 0.035 |
+| humaneval | 1 | 0.000 | 0.024 | 0.005 |
+| humaneval | 2 | 0.000 | 0.098 | 0.012 |
+| humaneval | 4 | 0.000 | 0.104 | 0.015 |
+| humaneval | 8 | 0.000 | 0.104 | 0.017 |
+| humaneval | 16 | 0.000 | 0.134 | 0.032 |
 
 
 ## 4. Test-failure retry extension (oracle verifier)
@@ -87,8 +87,8 @@ Protocol: generate greedily; run unit tests; **only if the unit tests fail**, re
 
 | model | benchmark | max retries | first-attempt pass@1 | solved rate (with retry) | extra solved | mean attempts | cumulative steps/ans | cumulative sec/ans | final syntax-valid |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| NCM (ours) | mbpp | 4 | 0.000 | 0.000 | 0 | 5.00 | 40.00 | 0.040 | 0.000 |
-| NCM (ours) | humaneval | 4 | 0.000 | 0.000 | 0 | 5.00 | 40.00 | 0.054 | 0.000 |
+| NCM (ours) | mbpp | 4 | 0.000 | 0.000 | 0 | 5.00 | 40.00 | 0.044 | 0.000 |
+| NCM (ours) | humaneval | 4 | 0.000 | 0.000 | 0 | 5.00 | 40.00 | 0.052 | 0.000 |
 
 
 ## 5. Figures

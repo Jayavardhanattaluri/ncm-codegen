@@ -158,6 +158,15 @@ def test_benchmark_rows_have_expected_fields(tmp_path):
     assert hrow["official_prompt"].startswith("from typing")
     assert hrow["tests"].rstrip().endswith(f"check({hrow['entry_point']})")
     assert hrow["prompt"].startswith("def " + hrow["entry_point"] + "(")
+    # Regression: annotated parameter types contain colons; the full signature
+    # must survive (HumanEval/0 is `has_close_elements(numbers: List[float], threshold: float) -> bool`).
+    assert "numbers: List[float]" in hrow["signature"]
+    assert "threshold: float" in hrow["signature"]
+    assert hrow["signature"].endswith("-> bool")
+    import ast as _ast
+
+    for row_he in he:
+        _ast.parse(row_he["prompt"] + "    pass\n")
     # The harness accepts a correct canonical solution for both benchmark formats.
     from ncm_codegen.evaluate import score_single
 
